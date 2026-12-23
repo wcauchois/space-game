@@ -10,6 +10,7 @@ const FLIGHT_KEYS = new Set([
 
 interface Events {
   toggleCoupled(): void
+  dock(): void
   changeLimit(steps: number): void
   zoom(pixels: number): void
 }
@@ -53,6 +54,7 @@ export function createInput(element: HTMLElement, events: Events) {
     if (event.metaKey || event.ctrlKey || event.altKey) return
     if (event.code === 'Escape') release()
     if (event.code === 'KeyV' && !event.repeat) events.toggleCoupled()
+    if (event.code === 'KeyF' && !event.repeat) events.dock()
     if (!FLIGHT_KEYS.has(event.code)) return
     event.preventDefault()
     keys.add(event.code)

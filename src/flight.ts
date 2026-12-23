@@ -62,6 +62,20 @@ export class Flight {
     this.position.addScaledVector(this.velocity, dt)
   }
 
+  /** Move as told instead of by pilot input, keeping the instruments and engines in step. */
+  autopilot(dt: number, velocity: Vector3, rotation: Quaternion) {
+    this.inverse.copy(this.rotation).invert()
+    this.acceleration
+      .subVectors(velocity, this.velocity)
+      .divideScalar(dt)
+      .applyQuaternion(this.inverse)
+    this.velocity.copy(velocity)
+    this.rotation.copy(rotation)
+    this.spin.set(0, 0, 0)
+    this.power = MathUtils.damp(this.power, MathUtils.clamp(this.acceleration.z / MAIN, 0, 1), 3, dt)
+    this.position.addScaledVector(velocity, dt)
+  }
+
   private updateRotation(dt: number, input: Controls) {
     const { spin } = this
     spin.x = approach(spin.x, -input.pitch * TURN_RATE.x, TURN_ACCELERATION.x * dt)

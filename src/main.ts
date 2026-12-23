@@ -6,6 +6,7 @@ import nebulaUrl from '../assets/nebula.webp'
 import shipUrl from '../assets/spaceship.glb?url'
 import { createChaseCamera } from './chase-camera.ts'
 import { createClouds } from './clouds.ts'
+import { createDocking } from './docking.ts'
 import { createDust } from './dust.ts'
 import { createExhaust } from './exhaust.ts'
 import { Flight, MAX_LIMIT, MIN_LIMIT } from './flight.ts'
@@ -44,6 +45,8 @@ const dust = createDust()
 scene.add(dust.object)
 const station = createStation()
 scene.add(station.object)
+const docking = createDocking(station.object)
+scene.add(docking.object)
 const clouds = createClouds(renderer, STATION_POSITION)
 scene.add(clouds.object)
 
@@ -55,6 +58,7 @@ const input = createInput(renderer.domElement, {
   toggleCoupled: () => {
     flight.coupled = !flight.coupled
   },
+  dock: () => docking.toggle(flight),
   changeLimit: (steps) => {
     flight.speedLimit = THREE.MathUtils.clamp(flight.speedLimit + steps * 10, MIN_LIMIT, MAX_LIMIT)
   },
@@ -77,8 +81,14 @@ renderer.setAnimationLoop((now) => {
   last = now
 
   before.copy(flight.position)
-  flight.update(dt, input.read())
-  station.collide(flight, before)
+  if (docking.engaged) {
+    docking.update(dt, flight)
+    input.stick.x = input.stick.y = 0 // so the ship does not swerve when released
+  } else {
+    flight.update(dt, input.read())
+  }
+  if (!docking.docked) station.collide(flight, before)
+  docking.animate(now / 1000, flight)
   ship.position.copy(flight.position)
   ship.quaternion.copy(flight.rotation)
   exhaust.update(now / 1000, flight.power)
@@ -92,7 +102,7 @@ renderer.setAnimationLoop((now) => {
   updateCamera(dt, input.look)
   station.reveal(camera, ship.position)
   dust.update(camera, flight.velocity)
-  hud.update(flight, camera, STATION_POSITION, input.stick, input.isFlying())
+  hud.update(flight, camera, docking, input.stick, input.isFlying())
   clouds.render(camera, ship, flight.power)
   renderer.render(scene, camera)
 })

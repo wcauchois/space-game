@@ -9,6 +9,7 @@ const markup = `
   <div class="drift"></div>
   <div class="ring"></div>
   <div class="stick"></div>
+  <div class="prompt"></div>
   <div class="readout">
     <div><b class="speed">0</b> m/s</div>
     <div class="bar"><i></i></div>
@@ -26,6 +27,7 @@ const markup = `
       <dt>Shift</dt><dd>Boost</dd>
       <dt>X</dt><dd>Space brake</dd>
       <dt>V</dt><dd>Coupled / decoupled</dd>
+      <dt>F</dt><dd>Dock / undock</dd>
       <dt>Wheel</dt><dd>Speed limit</dd>
       <dt>Z + mouse</dt><dd>Look around</dd>
       <dt>Z + wheel</dt><dd>Camera distance</dd>
@@ -41,6 +43,7 @@ export function createHud(parent: HTMLElement) {
   parent.append(root)
   const find = (selector: string) => root.querySelector<HTMLElement>(selector)!
   const target = find('.target')
+  const prompt = find('.prompt')
   const targetLabel = find('.target span')
   const nose = find('.nose')
   const drift = find('.drift')
@@ -74,7 +77,7 @@ export function createHud(parent: HTMLElement) {
     target.style.transform = `translate(${x}px, ${y}px)`
     target.classList.toggle('outside', outside)
     targetLabel.textContent =
-      metres < 1000 ? `Station ${metres.toFixed(0)} m` : `Station ${(metres / 1000).toFixed(1)} km`
+      metres < 1000 ? `Dock ${metres.toFixed(0)} m` : `Dock ${(metres / 1000).toFixed(1)} km`
   }
 
   const direction = new Vector3()
@@ -82,7 +85,7 @@ export function createHud(parent: HTMLElement) {
     update(
       flight: Flight,
       camera: PerspectiveCamera,
-      station: Vector3,
+      docking: { port: Vector3; docked: boolean; prompt(flight: Flight): string },
       stick: { x: number; y: number },
       flying: boolean,
     ) {
@@ -94,7 +97,9 @@ export function createHud(parent: HTMLElement) {
       mode.textContent = flight.coupled ? 'Coupled' : 'Decoupled'
       root.classList.toggle('decoupled', !flight.coupled)
 
-      pointOut(station, flight.position.distanceTo(station), camera)
+      target.hidden = docking.docked
+      pointOut(docking.port, flight.position.distanceTo(docking.port), camera)
+      prompt.textContent = docking.prompt(flight)
       mark(nose, direction.set(0, 0, 1).applyQuaternion(flight.rotation), camera)
       if (metres > 2) mark(drift, direction.copy(flight.velocity).normalize(), camera)
       else drift.hidden = true
