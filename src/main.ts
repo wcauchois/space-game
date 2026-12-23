@@ -1,60 +1,51 @@
 import './style.css'
-import heroImg from './assets/hero.png'
-import typescriptLogo from './assets/typescript.svg'
-import viteLogo from './assets/vite.svg'
-import { setupCounter } from './counter.ts'
+import * as THREE from 'three'
+import { ArcballControls } from 'three/addons/controls/ArcballControls.js'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import shipUrl from '../assets/spaceship.glb?url'
 
-document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
-<section id="center">
-  <div class="hero">
-    <img src="${heroImg}" class="base" width="170" height="179">
-    <img src="${typescriptLogo}" class="framework" alt="TypeScript logo"/>
-    <img src="${viteLogo}" class="vite" alt="Vite logo" />
-  </div>
-  <div>
-    <h1>Get started</h1>
-    <p>Edit <code>src/main.ts</code> and save to test <code>HMR</code></p>
-  </div>
-  <button id="counter" type="button" class="counter"></button>
-</section>
+const app = document.querySelector<HTMLDivElement>('#app')!
 
-<div class="ticks"></div>
+const renderer = new THREE.WebGLRenderer({ antialias: true })
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+renderer.toneMapping = THREE.NeutralToneMapping
+app.append(renderer.domElement)
 
-<section id="next-steps">
-  <div id="docs">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#documentation-icon"></use></svg>
-    <h2>Documentation</h2>
-    <p>Your questions, answered</p>
-    <ul>
-      <li>
-        <a href="https://vite.dev/" target="_blank">
-          <img class="logo" src="${viteLogo}" alt="" />
-          Explore Vite
-        </a>
-      </li>
-      <li>
-        <a href="https://www.typescriptlang.org" target="_blank">
-          <img class="button-icon" src="${typescriptLogo}" alt="">
-          Learn more
-        </a>
-      </li>
-    </ul>
-  </div>
-  <div id="social">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#social-icon"></use></svg>
-    <h2>Connect with us</h2>
-    <p>Join the Vite community</p>
-    <ul>
-      <li><a href="https://github.com/vitejs/vite" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#github-icon"></use></svg>GitHub</a></li>
-      <li><a href="https://chat.vite.dev/" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#discord-icon"></use></svg>Discord</a></li>
-      <li><a href="https://x.com/vite_js" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#x-icon"></use></svg>X.com</a></li>
-      <li><a href="https://bsky.app/profile/vite.dev" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#bluesky-icon"></use></svg>Bluesky</a></li>
-    </ul>
-  </div>
-</section>
+const scene = new THREE.Scene()
+scene.background = new THREE.Color(0x0a0a14)
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment()).texture
+scene.environmentIntensity = 0.5
 
-<div class="ticks"></div>
-<section id="spacer"></section>
-`
+const sun = new THREE.DirectionalLight(0xfff2dd, 2.5)
+sun.position.set(20, 15, 25)
+scene.add(sun)
 
-setupCounter(document.querySelector<HTMLButtonElement>('#counter')!)
+// The ship is ~21 m long, centred on the origin, nose towards +Z.
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500)
+camera.position.set(20, -9, 26)
+
+const controls = new ArcballControls(camera, renderer.domElement, scene)
+controls.setGizmosVisible(false)
+controls.enablePan = false
+controls.minDistance = 8
+controls.maxDistance = 120
+
+function resize() {
+  const { clientWidth: width, clientHeight: height } = app
+  renderer.setSize(width, height)
+  camera.aspect = width / height
+  camera.updateProjectionMatrix()
+}
+window.addEventListener('resize', resize)
+resize()
+
+renderer.setAnimationLoop(() => renderer.render(scene, camera))
+
+try {
+  const { scene: ship } = await new GLTFLoader().loadAsync(shipUrl)
+  scene.add(ship)
+} catch (error) {
+  console.error(error)
+  app.append('Could not load the spaceship. If you use Git LFS, run "git lfs pull".')
+}
