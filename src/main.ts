@@ -4,8 +4,10 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import nebulaUrl from '../assets/nebula.webp'
 import shipUrl from '../assets/spaceship.glb?url'
+import { BELT_END, createAsteroids } from './asteroids.ts'
 import { createChaseCamera } from './chase-camera.ts'
 import { createClouds } from './clouds.ts'
+import { collide, reveal } from './collision.ts'
 import { createDocking } from './docking.ts'
 import { createDust } from './dust.ts'
 import { createExhaust } from './exhaust.ts'
@@ -19,7 +21,7 @@ const app = document.querySelector<HTMLDivElement>('#app')!
 const renderer = new THREE.WebGLRenderer({ antialias: true })
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
 renderer.toneMapping = THREE.NeutralToneMapping
-renderer.localClippingEnabled = true // for the station's cutaway
+renderer.localClippingEnabled = true // for cutaway in collision.ts
 app.append(renderer.domElement)
 
 const scene = new THREE.Scene()
@@ -47,8 +49,10 @@ const station = createStation()
 scene.add(station.object)
 const docking = createDocking(station.object)
 scene.add(docking.object)
-const clouds = createClouds(renderer, STATION_POSITION)
+const clouds = createClouds(renderer, new THREE.Line3(STATION_POSITION, BELT_END))
 scene.add(clouds.object)
+const asteroids = createAsteroids(clouds.noise, scene.environment)
+scene.add(asteroids.object)
 
 const flight = new Flight()
 flight.rotation.copy(ship.quaternion)
@@ -74,6 +78,7 @@ function resize() {
 window.addEventListener('resize', resize)
 resize()
 
+const solids = () => [...station.solids, ...asteroids.solids]
 const before = new THREE.Vector3()
 let last = performance.now()
 renderer.setAnimationLoop((now) => {
@@ -87,7 +92,8 @@ renderer.setAnimationLoop((now) => {
   } else {
     flight.update(dt, input.read())
   }
-  if (!docking.docked) station.collide(flight, before)
+  asteroids.update(dt)
+  if (!docking.docked) collide(dt, flight, before, solids())
   docking.animate(now / 1000, flight)
   ship.position.copy(flight.position)
   ship.quaternion.copy(flight.rotation)
@@ -100,7 +106,8 @@ renderer.setAnimationLoop((now) => {
     input.look.pitch = THREE.MathUtils.damp(input.look.pitch, 0, 6, dt)
   }
   updateCamera(dt, input.look)
-  station.reveal(camera, ship.position)
+  reveal(camera, ship.position, solids())
+  asteroids.show(camera)
   dust.update(camera, flight.velocity)
   hud.update(flight, camera, docking, input.stick, input.isFlying())
   clouds.render(camera, ship, flight.power)

@@ -88,7 +88,7 @@ const noiseFragment = /* glsl */ `
 `
 
 const marchFragment = /* glsl */ `
-  // The ray in three parts, cut at the ship and at the station.
+  // The ray in three parts, cut at the ship and inside the clearing.
   layout(location = 0) out vec4 outNear;
   layout(location = 1) out vec4 outMiddle;
   layout(location = 2) out vec4 outFar;
@@ -100,8 +100,8 @@ const marchFragment = /* glsl */ `
   uniform vec3 uCamera;        // wrapped to the period
   uniform vec3 uFromStart;     // camera relative to where the flight began
   uniform float uShipDistance;
-  uniform float uStationDistance; // never less than uShipDistance
-  uniform vec3 uStation;          // relative to where the flight began
+  uniform vec3 uClearingStart; // relative to where the flight began
+  uniform vec3 uClearingEnd;
   uniform vec3 uEngine;        // relative to the camera
   uniform float uPower;
   uniform vec3 uStar;
@@ -110,12 +110,26 @@ const marchFragment = /* glsl */ `
   const float RANGE = 2800.0;
   const float PERIOD = ${PERIOD.toFixed(1)};
 
+  float clearingDistance(vec3 p) {
+    vec3 along = uClearingEnd - uClearingStart, from = p - uClearingStart;
+    return length(from - along * clamp(dot(from, along) / dot(along, along), 0.0, 1.0));
+  }
+
+  // How far along the ray it passes closest to the middle of the clearing.
+  float clearingCut(vec3 ray) {
+    vec3 along = uClearingEnd - uClearingStart, from = uFromStart - uClearingStart;
+    float b = dot(ray, along), d = dot(ray, from);
+    float s = (dot(along, from) - d * b) / max(dot(along, along) - b * b, 1.0);
+    return clamp(s, 0.0, 1.0) * b - d;
+  }
+
   // Broad banks with open space between them. Cheap, so it also skips empty space.
   float bank(vec3 p, vec3 fromStart, out vec4 broad) {
     broad = textureLod(uNoise, p / PERIOD, 0.0);
-    // The station's clearing covers all of it, so one cut at its centre is exact.
+    // The clearing holds everything solid but the ship, and no cloud. So any one cut
+    // inside it is right for all of them, whatever their distance.
     float clearing = smoothstep(450.0, 1000.0, length(fromStart))
-                   * smoothstep(430.0, 850.0, length(fromStart - uStation));
+                   * smoothstep(430.0, 850.0, clearingDistance(fromStart));
     return smoothstep(0.545, 0.70, broad.r) * clearing;
   }
 
@@ -163,6 +177,7 @@ const marchFragment = /* glsl */ `
     vec3 color = vec3(0.0);
     float clear = 1.0; // transmittance of the current part
     float total = 1.0; // and of the whole ray
+    float cut = max(clearingCut(ray), uShipDistance);
     vec4 parts[3] = vec4[3](vec4(0.0), vec4(0.0), vec4(0.0));
     int part = 0;
 
@@ -170,7 +185,7 @@ const marchFragment = /* glsl */ `
     float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float t = 4.0 * dither;
     for (int i = 0; i < STEPS; i++) {
-      while (part < 2 && t > (part == 0 ? uShipDistance : uStationDistance)) {
+      while (part < 2 && t > (part == 0 ? uShipDistance : cut)) {
         parts[part++] = vec4(color, 1.0 - clear);
         color = vec3(0.0);
         clear = 1.0;
@@ -270,12 +285,13 @@ function createNoise(renderer: THREE.WebGLRenderer) {
 
 /**
  * Volumetric clouds. Each frame `render` marches them into three small images: up to the
- * ship, from there to the station, and everything beyond. `object` draws them back to
+ * ship, from there to the clearing, and everything beyond. `object` draws them back to
  * front, each at a depth just behind the thing it covers, so the depth buffer hides the
  * parts that are out of sight. That keeps solid outlines sharp even though the clouds
- * are low resolution. Solid things elsewhere need a cut of their own.
+ * are low resolution. `clearing` is the middle line of a tunnel free of cloud, 430 m in
+ * radius: put solid things in there, or they will not be hidden properly.
  */
-export function createClouds(renderer: THREE.WebGLRenderer, station: THREE.Vector3) {
+export function createClouds(renderer: THREE.WebGLRenderer, clearing: THREE.Line3) {
   const target = new THREE.WebGLRenderTarget(1, 1, {
     count: 3,
     type: THREE.HalfFloatType,
@@ -288,8 +304,8 @@ export function createClouds(renderer: THREE.WebGLRenderer, station: THREE.Vecto
     uCamera: { value: new THREE.Vector3() },
     uFromStart: { value: new THREE.Vector3() },
     uShipDistance: { value: 0 },
-    uStationDistance: { value: 0 },
-    uStation: { value: station },
+    uClearingStart: { value: clearing.start },
+    uClearingEnd: { value: clearing.end },
     uEngine: { value: new THREE.Vector3() },
     uPower: { value: 0 },
     uStar: { value: STAR },
@@ -332,6 +348,8 @@ export function createClouds(renderer: THREE.WebGLRenderer, station: THREE.Vecto
 
   return {
     object,
+    /** Tiling 3D noise, for other shaders to share. */
+    noise: uniforms.uNoise.value,
     resize(width: number, height: number) {
       target.setSize(Math.ceil(width * RESOLUTION), Math.ceil(height * RESOLUTION))
       uTexel.value.set(1 / target.width, 1 / target.height)
@@ -347,9 +365,7 @@ export function createClouds(renderer: THREE.WebGLRenderer, station: THREE.Vecto
         (z + START.z) % PERIOD,
       )
       uniforms.uFromStart.value.copy(camera.position)
-      const shipDistance = camera.position.distanceTo(ship.position)
-      uniforms.uShipDistance.value = shipDistance
-      uniforms.uStationDistance.value = Math.max(shipDistance, camera.position.distanceTo(station))
+      uniforms.uShipDistance.value = camera.position.distanceTo(ship.position)
       const behindShip = -point.copy(ship.position).applyMatrix4(camera.matrixWorldInverse).z + SHIP_RADIUS
       middleDepth.value = point.set(0, 0, -behindShip).applyMatrix4(camera.projectionMatrix).z
       uniforms.uEngine.value
