@@ -5,6 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import nebulaUrl from '../assets/nebula.webp'
 import shipUrl from '../assets/spaceship.glb?url'
+import { createExhaust } from './exhaust.ts'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 
@@ -47,10 +48,22 @@ function resize() {
 window.addEventListener('resize', resize)
 resize()
 
-renderer.setAnimationLoop(() => renderer.render(scene, camera))
+const exhaust = createExhaust()
+
+renderer.setAnimationLoop((milliseconds) => {
+  exhaust.update(milliseconds / 1000)
+  renderer.render(scene, camera)
+})
 
 try {
   const { scene: ship } = await new GLTFLoader().loadAsync(shipUrl)
+  ship.traverse((node) => {
+    // Match the glowing discs inside the nozzles to the exhaust colour.
+    if (node instanceof THREE.Mesh && node.material.name === 'exhaust') {
+      node.material.emissive.set(0x9fdcff)
+    }
+  })
+  ship.add(exhaust.object)
   scene.add(ship)
 } catch (error) {
   console.error(error)
