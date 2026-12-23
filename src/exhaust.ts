@@ -14,6 +14,7 @@ const SPARKS_PER_NOZZLE = 130
 // clock, so nothing is simulated or uploaded per frame.
 const particleVertex = /* glsl */ `
   uniform float uTime;
+  uniform float uPower;
   attribute vec4 aNozzle; // xyz, radius
   attribute vec4 aSeed;
   attribute float aSpark;
@@ -25,6 +26,7 @@ const particleVertex = /* glsl */ `
   vec3 flight(float age, vec4 r) {
     float radius = aNozzle.w;
     float reach = radius * mix(mix(7.0, 15.0, r.z * r.z), mix(14.0, 30.0, r.z), aSpark);
+    reach *= mix(0.3, 1.0, uPower);
     float z = reach * age;
 
     // Pinch just behind the nozzle, then billow out.
@@ -70,6 +72,7 @@ const particleVertex = /* glsl */ `
     float twinkle = 0.6 + 0.4 * sin(uTime * 40.0 * (0.5 + r.w) + r.x * 40.0);
     float fade = smoothstep(0.0, 0.04, age) * pow(1.0 - age, 1.6);
     vColor = mix(plasma * fade * mix(0.13, 0.42, smoothstep(0.0, 0.4, age)), spark * fade * twinkle * 1.3, aSpark);
+    vColor *= mix(mix(0.3, 1.0, min(uPower, 1.0)), min(uPower, 1.0), aSpark);
   }
 `
 
@@ -87,10 +90,12 @@ const flameVertex = /* glsl */ `
   varying vec3 vNormalView;
   varying vec3 vToCamera;
   uniform float uTime;
+  uniform float uPower;
   void main() {
     vAlong = -position.z;
     vec3 p = position;
     p.xy *= 1.0 + 0.05 * sin(vAlong * 26.0 - uTime * 30.0);
+    p.z *= mix(0.3, 1.0, uPower);
     p.z *= 1.0 + 0.06 * sin(uTime * 23.0) + 0.04 * sin(uTime * 41.0);
     vec4 view = modelViewMatrix * vec4(p, 1.0);
     vNormalView = normalMatrix * normal;
@@ -104,13 +109,14 @@ const flameFragment = /* glsl */ `
   varying vec3 vNormalView;
   varying vec3 vToCamera;
   uniform float uTime;
+  uniform float uPower;
   void main() {
     // Brightest where we look straight through the flame, so its edges stay soft.
     float facing = pow(abs(dot(normalize(vNormalView), normalize(vToCamera))), 2.0);
     float diamonds = 0.55 + 0.45 * cos(vAlong * 34.0 - 0.6 * sin(uTime * 9.0));
     float fade = pow(1.0 - vAlong, 1.5) * smoothstep(0.0, 0.03, vAlong);
     vec3 color = mix(vec3(0.8, 0.97, 1.0), vec3(0.2, 0.45, 1.0), smoothstep(0.0, 0.7, vAlong));
-    gl_FragColor = vec4(color * facing * fade * diamonds * 0.5, 1.0);
+    gl_FragColor = vec4(color * facing * fade * diamonds * mix(0.25, 0.5, min(uPower, 1.0)), 1.0);
   }
 `
 
@@ -120,7 +126,7 @@ const additive = {
   depthWrite: false,
 } satisfies THREE.ShaderMaterialParameters
 
-function createParticles(uniforms: { uTime: THREE.IUniform<number> }) {
+function createParticles(uniforms: Record<string, THREE.IUniform<number>>) {
   const perNozzle = PLASMA_PER_NOZZLE + SPARKS_PER_NOZZLE
   const count = NOZZLES.length * perNozzle
   const nozzles = new Float32Array(count * 4)
@@ -158,7 +164,7 @@ function createParticles(uniforms: { uTime: THREE.IUniform<number> }) {
 /** Engine exhaust for spaceship.glb. Add `object` to the ship and call `update` every frame. */
 export function createExhaust() {
   const object = new THREE.Group()
-  const uniforms = { uTime: { value: 0 } }
+  const uniforms = { uTime: { value: 0 }, uPower: { value: 0 } }
   object.add(createParticles(uniforms))
 
   // Unit cone from z = 0 (nozzle) to z = -1 (tip).
@@ -188,10 +194,13 @@ export function createExhaust() {
 
   return {
     object,
-    update(seconds: number) {
+    /** `power` is 0 when idling, 1 at full thrust and more when boosting. */
+    update(seconds: number, power: number) {
       uniforms.uTime.value = seconds
+      uniforms.uPower.value = power
       lights.forEach((light, i) => {
-        light.intensity = 55 + 9 * Math.sin(seconds * 31 + i * 2) + 6 * Math.sin(seconds * 47 + i)
+        const flicker = 55 + 9 * Math.sin(seconds * 31 + i * 2) + 6 * Math.sin(seconds * 47 + i)
+        light.intensity = flicker * (0.25 + 0.75 * power)
       })
     },
   }

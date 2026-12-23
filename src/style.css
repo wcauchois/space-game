@@ -6,16 +6,151 @@ body {
 }
 
 #app {
+  position: relative;
   height: 100dvh;
   overflow: hidden;
 }
 
 canvas {
   display: block;
-  cursor: grab;
-  touch-action: none;
+  cursor: pointer;
 }
 
-canvas:active {
-  cursor: grabbing;
+.hud {
+  --tint: #9fe3ff;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  color: var(--tint);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 6px #000c;
+
+  &.decoupled {
+    --tint: #ffc46b;
+  }
+
+  /* Markers are positioned from their centre by hud.ts. */
+  .nose,
+  .drift {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+
+  .nose::before,
+  .drift::before {
+    content: '';
+    position: absolute;
+    translate: -50% -50%;
+    box-sizing: border-box;
+    filter: drop-shadow(0 0 3px #000);
+  }
+
+  .nose::before {
+    width: 26px;
+    height: 26px;
+    background:
+      linear-gradient(var(--tint) 0 0) center / 100% 2px no-repeat,
+      linear-gradient(var(--tint) 0 0) center / 2px 100% no-repeat;
+    mask: radial-gradient(circle, #0000 5px, #000 6px);
+  }
+
+  .drift::before {
+    width: 18px;
+    height: 18px;
+    border: 2px solid #7dffa8;
+    border-radius: 50%;
+  }
+
+  .ring,
+  .stick {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    border-radius: 50%;
+    visibility: hidden;
+  }
+
+  &.flying .ring,
+  &.flying .stick {
+    visibility: visible;
+  }
+
+  .ring {
+    width: 180px;
+    height: 180px;
+    margin: -90px;
+    box-sizing: border-box;
+    border: 1px solid #fff4;
+  }
+
+  .stick {
+    width: 10px;
+    height: 10px;
+    margin: -5px;
+    background: #fff;
+    box-shadow: 0 0 6px #000;
+  }
+
+  .readout {
+    position: absolute;
+    right: 32px;
+    bottom: 28px;
+    width: 150px;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  .speed {
+    font-size: 40px;
+    line-height: 1;
+  }
+
+  .bar {
+    height: 4px;
+    margin: 8px 0 4px;
+    background: #fff3;
+
+    i {
+      display: block;
+      height: 100%;
+      background: var(--tint);
+    }
+  }
+
+  .help {
+    position: absolute;
+    left: 24px;
+    bottom: 24px;
+    padding: 16px 20px;
+    border-radius: 8px;
+    background: #05060ecc;
+    color: #fff;
+    font-size: 14px;
+  }
+
+  &.flying .help {
+    display: none;
+  }
+
+  h1 {
+    margin: 0 0 10px;
+    font-size: 20px;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 4px 16px;
+    margin: 0;
+  }
+
+  dt {
+    color: #9fe3ff;
+  }
+
+  dd {
+    margin: 0;
+  }
 }
