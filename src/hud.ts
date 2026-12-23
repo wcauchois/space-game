@@ -1,10 +1,13 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
+import { CAPACITY, type Cargo, ORE_KINDS, ORES } from './cargo.ts'
 import type { Flight } from './flight.ts'
+import type { Target } from './mining.ts'
 
 const STICK_RADIUS = 90 // pixels on screen at full deflection
 
 const markup = `
   <div class="target"><i></i><span></span></div>
+  <div class="rock"><span></span><div class="bar"><i></i></div></div>
   <div class="nose"></div>
   <div class="drift"></div>
   <div class="ring"></div>
@@ -15,7 +18,10 @@ const markup = `
     <div class="bar"><i></i></div>
     <div>Limit <span class="limit"></span></div>
     <div class="mode"></div>
+    <div>Cargo <span class="cargo"></span></div>
+    <div>Credits <span class="credits"></span></div>
   </div>
+  <div class="trade"></div>
   <div class="help">
     <h1>Click to fly</h1>
     <dl>
@@ -27,7 +33,9 @@ const markup = `
       <dt>Shift</dt><dd>Boost</dd>
       <dt>X</dt><dd>Space brake</dd>
       <dt>V</dt><dd>Coupled / decoupled</dd>
+      <dt>Hold click</dt><dd>Mine</dd>
       <dt>F</dt><dd>Dock / undock</dd>
+      <dt>R</dt><dd>Sell cargo when docked</dd>
       <dt>Wheel</dt><dd>Speed limit</dd>
       <dt>Z + mouse</dt><dd>Look around</dd>
       <dt>Z + wheel</dt><dd>Camera distance</dd>
@@ -35,6 +43,23 @@ const markup = `
     </dl>
   </div>
 `
+
+function miningPrompt(target: Target | null, cargo: Cargo) {
+  if (!target) return ''
+  if (cargo.full) return 'Cargo full. Sell it at the dock'
+  return cargo.used === 0 && target.rock.damage === 0 ? 'Hold the mouse button to mine' : ''
+}
+
+function tradeTable(cargo: Cargo) {
+  const rows = ORE_KINDS.filter((ore) => cargo.tonnes[ore] > 0).map((ore) => {
+    const { name, price } = ORES[ore]
+    const tonnes = cargo.tonnes[ore]
+    return `<tr><td>${name}</td><td>${tonnes} t</td><td>× ${price}</td><td>${(tonnes * price).toLocaleString('en')}</td></tr>`
+  })
+  if (rows.length === 0) return '<h1>Trade</h1>No cargo to sell. Mine some rocks in the belt.'
+  return `<h1>Trade</h1><table>${rows.join('')}</table>
+    <div class="total">Press R to sell for ${cargo.value.toLocaleString('en')} credits</div>`
+}
 
 export function createHud(parent: HTMLElement) {
   const root = document.createElement('div')
@@ -49,43 +74,54 @@ export function createHud(parent: HTMLElement) {
   const drift = find('.drift')
   const stickDot = find('.stick')
   const speed = find('.speed')
-  const bar = find('.bar i')
+  const rock = find('.rock')
+  const rockLabel = find('.rock span')
+  const rockBar = find('.rock i')
+  const hold = find('.cargo')
+  const credits = find('.credits')
+  const trade = find('.trade')
+  const bar = find('.readout .bar i')
   const limit = find('.limit')
   const mode = find('.mode')
   const point = new Vector3()
+
+  function place(element: HTMLElement, at: Vector3) {
+    const x = (at.x * 0.5 + 0.5) * parent.clientWidth
+    const y = (-at.y * 0.5 + 0.5) * parent.clientHeight
+    element.style.transform = `translate(${x}px, ${y}px)`
+  }
 
   // Place a marker on something far away in the given world direction.
   function mark(element: HTMLElement, direction: Vector3, camera: PerspectiveCamera) {
     point.copy(direction).multiplyScalar(1000).add(camera.position).project(camera)
     element.hidden = point.z > 1
-    const x = (point.x * 0.5 + 0.5) * parent.clientWidth
-    const y = (-point.y * 0.5 + 0.5) * parent.clientHeight
-    element.style.transform = `translate(${x}px, ${y}px)`
+    place(element, point)
   }
 
   // Mark a place, or if it is out of view, the edge of the screen on the way to it.
-  function pointOut(place: Vector3, metres: number, camera: PerspectiveCamera) {
-    point.copy(place).applyMatrix4(camera.matrixWorldInverse)
+  function pointOut(goal: Vector3, metres: number, camera: PerspectiveCamera) {
+    point.copy(goal).applyMatrix4(camera.matrixWorldInverse)
     const behind = point.z > 0
     if (behind) point.z = -point.z
     point.applyMatrix4(camera.projectionMatrix)
     const scale = Math.max(Math.abs(point.x) / 0.92, Math.abs(point.y) / 0.88)
     const outside = behind || scale > 1
     if (outside && scale > 0) point.divideScalar(scale)
-    const x = (point.x * 0.5 + 0.5) * parent.clientWidth
-    const y = (-point.y * 0.5 + 0.5) * parent.clientHeight
-    target.style.transform = `translate(${x}px, ${y}px)`
+    place(target, point)
     target.classList.toggle('outside', outside)
     targetLabel.textContent =
       metres < 1000 ? `Dock ${metres.toFixed(0)} m` : `Dock ${(metres / 1000).toFixed(1)} km`
   }
 
+  let shownTrade = ''
   const direction = new Vector3()
   return {
     update(
       flight: Flight,
       camera: PerspectiveCamera,
       docking: { port: Vector3; docked: boolean; prompt(flight: Flight): string },
+      mining: { target: Target | null },
+      cargo: Cargo,
       stick: { x: number; y: number },
       flying: boolean,
     ) {
@@ -99,7 +135,23 @@ export function createHud(parent: HTMLElement) {
 
       target.hidden = docking.docked
       pointOut(docking.port, flight.position.distanceTo(docking.port), camera)
-      prompt.textContent = docking.prompt(flight)
+      prompt.textContent = docking.prompt(flight) || miningPrompt(mining.target, cargo)
+
+      rock.hidden = !mining.target
+      if (mining.target) {
+        const { rock: aimed, distance } = mining.target
+        place(rock, point.copy(aimed.position).project(camera))
+        rockLabel.textContent = `${ORES[aimed.ore].name} ${distance.toFixed(0)} m`
+        rockBar.style.width = `${aimed.damage * 100}%`
+      }
+      hold.textContent = `${cargo.used} / ${CAPACITY} t`
+      credits.textContent = cargo.credits.toLocaleString('en')
+      trade.hidden = !docking.docked
+      const state = `${docking.docked} ${cargo.credits} ${cargo.used}`
+      if (state !== shownTrade) {
+        shownTrade = state
+        trade.innerHTML = tradeTable(cargo)
+      }
       mark(nose, direction.set(0, 0, 1).applyQuaternion(flight.rotation), camera)
       if (metres > 2) mark(drift, direction.copy(flight.velocity).normalize(), camera)
       else drift.hidden = true

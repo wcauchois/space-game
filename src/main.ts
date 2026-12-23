@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import nebulaUrl from '../assets/nebula.webp'
 import shipUrl from '../assets/spaceship.glb?url'
 import { BELT_END, createAsteroids } from './asteroids.ts'
+import { createCargo } from './cargo.ts'
 import { createChaseCamera } from './chase-camera.ts'
 import { createClouds } from './clouds.ts'
 import { collide, reveal } from './collision.ts'
@@ -14,6 +15,7 @@ import { createExhaust } from './exhaust.ts'
 import { Flight, MAX_LIMIT, MIN_LIMIT } from './flight.ts'
 import { createHud } from './hud.ts'
 import { createInput } from './input.ts'
+import { createMining } from './mining.ts'
 import { createStation, STATION_POSITION } from './station.ts'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
@@ -53,6 +55,9 @@ const clouds = createClouds(renderer, new THREE.Line3(STATION_POSITION, BELT_END
 scene.add(clouds.object)
 const asteroids = createAsteroids(clouds.noise, scene.environment)
 scene.add(asteroids.object)
+const cargo = createCargo()
+const mining = createMining(asteroids, cargo)
+scene.add(mining.object)
 
 const flight = new Flight()
 flight.rotation.copy(ship.quaternion)
@@ -63,6 +68,9 @@ const input = createInput(renderer.domElement, {
     flight.coupled = !flight.coupled
   },
   dock: () => docking.toggle(flight),
+  sell: () => {
+    if (docking.docked) cargo.sellAll()
+  },
   changeLimit: (steps) => {
     flight.speedLimit = THREE.MathUtils.clamp(flight.speedLimit + steps * 10, MIN_LIMIT, MAX_LIMIT)
   },
@@ -78,7 +86,7 @@ function resize() {
 window.addEventListener('resize', resize)
 resize()
 
-const solids = () => [...station.solids, ...asteroids.solids]
+const solids = () => [...station.solids, ...asteroids.rocks]
 const before = new THREE.Vector3()
 let last = performance.now()
 renderer.setAnimationLoop((now) => {
@@ -94,6 +102,7 @@ renderer.setAnimationLoop((now) => {
   }
   asteroids.update(dt)
   if (!docking.docked) collide(dt, flight, before, solids())
+  mining.update(dt, flight, input.isMining(), !docking.engaged, camera.position, station.solids)
   docking.animate(now / 1000, flight)
   ship.position.copy(flight.position)
   ship.quaternion.copy(flight.rotation)
@@ -108,8 +117,9 @@ renderer.setAnimationLoop((now) => {
   updateCamera(dt, input.look)
   reveal(camera, ship.position, solids())
   asteroids.show(camera)
+  mining.show(dt, camera, ship, renderer.domElement.height)
   dust.update(camera, flight.velocity)
-  hud.update(flight, camera, docking, input.stick, input.isFlying())
+  hud.update(flight, camera, docking, mining, cargo, input.stick, input.isFlying())
   clouds.render(camera, ship, flight.power)
   renderer.render(scene, camera)
 })

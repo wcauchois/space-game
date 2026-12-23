@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { MeshBVH } from 'three-mesh-bvh'
+import { type Ore, ORE_KINDS, ORES } from './cargo.ts'
 import { cutaway, type Solid } from './collision.ts'
 import { STATION_POSITION } from './station.ts'
 
@@ -18,6 +19,9 @@ const SIZES = [
   [560, 2.5, 7],
 ]
 const SHAPES = 6
+const CAPACITY = 420 // most rocks of one shape, counting pieces of cracked ones
+const SMALLEST_TO_SPLIT = 9 // smaller rocks crack straight into ore
+const PIECES = 3
 // Level of detail: icosahedron subdivision, and the radius on screen (as a fraction of
 // the screen's height) above which it is used.
 const LEVELS = [
@@ -30,7 +34,10 @@ const SOLID_LEVEL = 1 // the one used for collisions
 const TOP_SPEED = 90
 const DRAG = 0.6 // knocked rocks slowly come to rest, so the belt stays put
 
-interface Rock extends Solid {
+export interface Rock extends Solid {
+  ore: Ore
+  damage: number // 1 when it cracks
+  toughness: number // seconds of mining it takes
   shape: number
   colour: THREE.Color
   distance: number // from the camera to the nearest it could reach
@@ -118,8 +125,13 @@ function createShapes(random: () => number) {
   })
 }
 
+interface Heat {
+  uHot: { value: THREE.Vector3 } // in view space
+  uHeat: { value: number }
+}
+
 /** Rock with grain, pits and colour variation at every scale, from the clouds' 3D noise. */
-function createMaterial(noise: THREE.Texture, environment: THREE.Texture | null) {
+function createMaterial(noise: THREE.Texture, environment: THREE.Texture | null, heat: Heat) {
   const material = new THREE.MeshStandardMaterial({
     roughness: 0.94,
     envMap: environment,
@@ -127,7 +139,7 @@ function createMaterial(noise: THREE.Texture, environment: THREE.Texture | null)
     clippingPlanes: [cutaway],
   })
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uNoise = { value: noise }
+    Object.assign(shader.uniforms, heat, { uNoise: { value: noise } })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vRock;')
       .replace(
@@ -140,6 +152,8 @@ function createMaterial(noise: THREE.Texture, environment: THREE.Texture | null)
         /* glsl */ `#include <common>
         precision highp sampler3D;
         uniform sampler3D uNoise;
+        uniform vec3 uHot;
+        uniform float uHeat;
         varying vec3 vRock; // metres, turning with the rock
 
         // Height in metres. Each layer fades out before it gets too fine for the screen.
@@ -162,6 +176,16 @@ function createMaterial(noise: THREE.Texture, environment: THREE.Texture | null)
         diffuseColor.rgb *= clamp(1.0 + height * 0.34, 0.4, 1.5); // dusty tops, dark pits`,
       )
       .replace(
+        '#include <emissivemap_fragment>',
+        /* glsl */ `#include <emissivemap_fragment>
+        {
+          // Where the mining beam lands, brightest in the cracks.
+          vec3 fromHot = -vViewPosition - uHot;
+          float hot = uHeat * exp(-dot(fromHot, fromHot) / (10.0 + 60.0 * uHeat)) * clamp(1.0 - height * 0.9, 0.2, 2.0);
+          totalEmissiveRadiance += vec3(1.0, 0.25, 0.04) * hot * 1.6;
+        }`,
+      )
+      .replace(
         '#include <normal_fragment_maps>',
         /* glsl */ `#include <normal_fragment_maps>
         {
@@ -174,6 +198,35 @@ function createMaterial(noise: THREE.Texture, environment: THREE.Texture | null)
       )
   }
   return material
+}
+
+function pickOre(random: () => number): Ore {
+  let left = random()
+  return ORE_KINDS.find((ore) => (left -= ORES[ore].share) < 0) ?? ORE_KINDS[0]
+}
+
+function createRock(
+  random: () => number,
+  { bvh, reach }: { bvh: MeshBVH; reach: number },
+  place: { shape: number; scale: number; position: THREE.Vector3; ore: Ore },
+): Rock {
+  const { scale, ore } = place
+  const colour = new THREE.Color().setHSL(0.06 + random() * 0.04, 0.12 + random() * 0.16, 0.09 + random() * 0.09)
+  // A hint of what is inside.
+  if (ore !== 'iron') colour.lerp(new THREE.Color(ORES[ore].colour), ore === 'gold' ? 0.1 : 0.07)
+  return {
+    ...place,
+    bvh,
+    reach: reach * scale,
+    distance: 0,
+    damage: 0,
+    toughness: 0.6 + scale * 0.22,
+    colour,
+    rotation: new THREE.Quaternion().setFromAxisAngle(randomDirection(random), random() * 6.28),
+    axis: randomDirection(random),
+    spin: ((0.4 + random()) * 0.5) / Math.sqrt(scale),
+    loose: { velocity: new THREE.Vector3(), mass: scale ** 3 },
+  }
 }
 
 function scatter(random: () => number, shapes: ReturnType<typeof createShapes>) {
@@ -194,19 +247,7 @@ function scatter(random: () => number, shapes: ReturnType<typeof createShapes>) 
       const crowded = rocks.some((rock) => rock.position.distanceTo(position) < rock.reach + reach + 6)
       if (crowded) continue
       placed++
-      rocks.push({
-        bvh: shapes[shape].bvh,
-        shape,
-        distance: 0,
-        position,
-        rotation: new THREE.Quaternion().setFromAxisAngle(randomDirection(random), random() * 6.28),
-        scale,
-        reach,
-        colour: new THREE.Color().setHSL(0.06 + random() * 0.04, 0.12 + random() * 0.16, 0.09 + random() * 0.09),
-        axis: randomDirection(random),
-        spin: ((0.4 + random()) * 0.5) / Math.sqrt(scale),
-        loose: { velocity: new THREE.Vector3(), mass: scale ** 3 },
-      })
+      rocks.push(createRock(random, shapes[shape], { shape, scale, position, ore: pickOre(random) }))
     }
   }
   return rocks
@@ -216,12 +257,12 @@ export function createAsteroids(noise: THREE.Texture, environment: THREE.Texture
   const random = createRandom(7)
   const shapes = createShapes(random)
   const rocks = scatter(random, shapes)
-  const material = createMaterial(noise, environment)
+  const heat: Heat = { uHot: { value: new THREE.Vector3() }, uHeat: { value: 0 } }
+  const material = createMaterial(noise, environment, heat)
   const object = new THREE.Group()
-  const meshes = shapes.map(({ levels }, shape) => {
-    const capacity = rocks.filter((rock) => rock.shape === shape).length
-    return levels.map((geometry, level) => {
-      const mesh = new THREE.InstancedMesh(geometry, material, capacity)
+  const meshes = shapes.map(({ levels }) =>
+    levels.map((geometry, level) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, CAPACITY)
       mesh.setColorAt(0, rocks[0].colour) // creates the colour buffer
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage)
@@ -229,10 +270,10 @@ export function createAsteroids(noise: THREE.Texture, environment: THREE.Texture
       mesh.renderOrder = level // near rocks first, to hide what is behind them
       object.add(mesh)
       return mesh
-    })
-  })
+    }),
+  )
 
-  const nearestFirst = [...rocks]
+  let nearestFirst = [...rocks]
   const turn = new THREE.Quaternion()
   const matrix = new THREE.Matrix4()
   const size = new THREE.Vector3()
@@ -241,7 +282,39 @@ export function createAsteroids(noise: THREE.Texture, environment: THREE.Texture
 
   return {
     object,
-    solids: rocks as readonly Solid[],
+    rocks: rocks as readonly Rock[],
+    /** Break a rock up. Big ones leave smaller rocks. Returns the tonnes of ore set free. */
+    crack(rock: Rock) {
+      rocks.splice(rocks.indexOf(rock), 1)
+      const { scale, position, ore, loose } = rock
+      const splits = scale > SMALLEST_TO_SPLIT
+      if (splits) {
+        const used = shapes.map((_, shape) => rocks.filter((other) => other.shape === shape).length)
+        const first = randomDirection(random)
+        const side = randomDirection(random).cross(first).normalize()
+        for (let i = 0; i < PIECES; i++) {
+          const shape = used.indexOf(Math.min(...used))
+          if (used[shape] >= CAPACITY) break
+          used[shape]++
+          const away = side.clone().applyAxisAngle(first, (i / PIECES) * Math.PI * 2)
+          const piece = createRock(random, shapes[shape], {
+            shape,
+            ore,
+            scale: scale * (0.42 + random() * 0.16),
+            position: position.clone().addScaledVector(away, scale * 0.5),
+          })
+          piece.loose.velocity.copy(loose.velocity).addScaledVector(away, 3 + scale * 0.4)
+          rocks.push(piece)
+        }
+      }
+      nearestFirst = [...rocks]
+      return splits ? 3 : Math.round(1 + scale * 0.7)
+    },
+    /** Make the rock glow around a point. */
+    heat(at: THREE.Vector3, camera: THREE.Camera, amount: number) {
+      heat.uHot.value.copy(at).applyMatrix4(camera.matrixWorldInverse)
+      heat.uHeat.value = amount
+    },
     update(dt: number) {
       const keep = Math.exp(-DRAG * dt)
       for (const { rotation, axis, spin, position, loose } of rocks) {

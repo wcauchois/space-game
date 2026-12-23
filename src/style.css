@@ -33,6 +33,7 @@ canvas {
   /* Markers are positioned from their centre by hud.ts. */
   .nose,
   .drift,
+  .rock,
   .target {
     position: absolute;
     top: 0;
@@ -117,6 +118,57 @@ canvas {
     margin: -5px;
     background: #fff;
     box-shadow: 0 0 6px #000;
+  }
+
+  .rock {
+    color: #fff;
+    font-size: 13px;
+    text-align: center;
+
+    span {
+      position: absolute;
+      bottom: 22px;
+      translate: -50%;
+      white-space: nowrap;
+    }
+
+    .bar {
+      position: absolute;
+      bottom: 14px;
+      width: 90px;
+      margin: 0;
+      translate: -50%;
+    }
+
+    .bar i {
+      background: #ff9a40;
+    }
+  }
+
+  .trade {
+    position: absolute;
+    top: 24px;
+    right: 32px;
+    padding: 16px 20px;
+    border-radius: 8px;
+    background: #05060ecc;
+    color: #fff;
+    font-size: 15px;
+
+    td {
+      padding: 3px 0 3px 18px;
+      text-align: right;
+    }
+
+    td:first-child {
+      padding-left: 0;
+      text-align: left;
+    }
+
+    .total {
+      margin-top: 12px;
+      color: var(--tint);
+    }
   }
 
   .prompt {

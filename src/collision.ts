@@ -49,6 +49,24 @@ const toLocal = (solid: Solid, point: Vector3) =>
     .applyQuaternion(inverse.copy(solid.rotation).invert())
     .divideScalar(solid.scale)
 
+/** Distance in metres along a ray to a solid's surface, or null if it misses. */
+export function raycast(solid: Solid, origin: Vector3, direction: Vector3, far: number) {
+  ray.origin.copy(toLocal(solid, origin))
+  ray.direction.copy(direction).applyQuaternion(inverse)
+  const found = solid.bvh.raycastFirst(ray, DoubleSide, 0, far / solid.scale)
+  return found ? found.distance * solid.scale : null
+}
+
+/** The part of a solid's surface closest to a point. */
+export function nearestPoint(solid: Solid, point: Vector3, result: Vector3) {
+  solid.bvh.closestPointToPoint(toLocal(solid, point), hit)
+  return result
+    .copy(hit.point)
+    .multiplyScalar(solid.scale)
+    .applyQuaternion(solid.rotation)
+    .add(solid.position)
+}
+
 /** Push the ship out of one solid. Returns whether they touched. */
 function separate(flight: Flight, solid: Solid) {
   const { bvh, scale, loose } = solid

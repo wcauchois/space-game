@@ -11,6 +11,7 @@ const FLIGHT_KEYS = new Set([
 interface Events {
   toggleCoupled(): void
   dock(): void
+  sell(): void
   changeLimit(steps: number): void
   zoom(pixels: number): void
 }
@@ -25,12 +26,14 @@ export function createInput(element: HTMLElement, events: Events) {
   const look = { yaw: 0, pitch: 0 } // free look, radians
   // Embedded browsers can refuse pointer lock. Then the stick follows the visible cursor.
   let cursorSteering = false
+  let mining = false
   const isLocked = () => document.pointerLockElement === element
   const isFlying = () => isLocked() || cursorSteering
   const isFreeLook = () => keys.has('KeyZ')
 
   function release() {
     keys.clear()
+    mining = false
     cursorSteering = false
     stick.x = stick.y = 0
   }
@@ -55,12 +58,21 @@ export function createInput(element: HTMLElement, events: Events) {
     if (event.code === 'Escape') release()
     if (event.code === 'KeyV' && !event.repeat) events.toggleCoupled()
     if (event.code === 'KeyF' && !event.repeat) events.dock()
+    if (event.code === 'KeyR' && !event.repeat) events.sell()
     if (!FLIGHT_KEYS.has(event.code)) return
     event.preventDefault()
     keys.add(event.code)
   })
   window.addEventListener('keyup', (event) => {
     keys.delete(event.code)
+  })
+
+  // The click that starts the flight comes too early to fire: isFlying is still false.
+  element.addEventListener('mousedown', (event) => {
+    if (event.button === 0 && isFlying()) mining = true
+  })
+  document.addEventListener('mouseup', (event) => {
+    if (event.button === 0) mining = false
   })
 
   document.addEventListener('mousemove', (event) => {
@@ -118,6 +130,7 @@ export function createInput(element: HTMLElement, events: Events) {
     look,
     isFreeLook,
     isFlying,
+    isMining: () => mining,
     read(): Controls {
       return {
         forward: axis('KeyW', 'KeyS'),
