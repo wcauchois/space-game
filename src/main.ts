@@ -45,7 +45,7 @@ scene.add(clouds.object)
 
 const flight = new Flight()
 flight.rotation.copy(ship.quaternion)
-const { camera, update: updateCamera } = createChaseCamera(flight)
+const { camera, zoom, update: updateCamera } = createChaseCamera(flight)
 const hud = createHud(app)
 const input = createInput(renderer.domElement, {
   toggleCoupled: () => {
@@ -54,6 +54,7 @@ const input = createInput(renderer.domElement, {
   changeLimit: (steps) => {
     flight.speedLimit = THREE.MathUtils.clamp(flight.speedLimit + steps * 10, MIN_LIMIT, MAX_LIMIT)
   },
+  zoom,
 })
 
 function resize() {

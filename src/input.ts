@@ -11,6 +11,7 @@ const FLIGHT_KEYS = new Set([
 interface Events {
   toggleCoupled(): void
   changeLimit(steps: number): void
+  zoom(pixels: number): void
 }
 
 /**
@@ -86,8 +87,14 @@ export function createInput(element: HTMLElement, events: Events) {
     'wheel',
     (event) => {
       event.preventDefault()
+      const pixels =
+        event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * 30
+      if (isFreeLook()) {
+        events.zoom(pixels)
+        return
+      }
       // Trackpads send many small deltas, so count distance rather than events.
-      scrolled += event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * 30
+      scrolled += pixels
       const steps = Math.trunc(scrolled / WHEEL_STEP)
       scrolled -= steps * WHEEL_STEP
       if (steps !== 0) events.changeLimit(-steps)

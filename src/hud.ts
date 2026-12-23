@@ -27,6 +27,7 @@ const markup = `
       <dt>V</dt><dd>Coupled / decoupled</dd>
       <dt>Wheel</dt><dd>Speed limit</dd>
       <dt>Z + mouse</dt><dd>Look around</dd>
+      <dt>Z + wheel</dt><dd>Camera distance</dd>
       <dt>Esc</dt><dd>Release mouse</dd>
     </dl>
   </div>
