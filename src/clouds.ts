@@ -11,6 +11,9 @@ const START = new THREE.Vector3(4500, 3600, 4100)
 /** Towards the rising star painted in nebula.webp. */
 const STAR = new THREE.Vector3(-0.7737, 0.0969, -0.6263).normalize()
 
+const SHIP_RADIUS = 17
+const BACKDROP = 0.99999 // depth just in front of the painted sky
+
 const screenVertex = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -85,8 +88,10 @@ const noiseFragment = /* glsl */ `
 `
 
 const marchFragment = /* glsl */ `
-  layout(location = 0) out vec4 outFull; // everything along the ray
-  layout(location = 1) out vec4 outNear; // only what lies in front of the ship
+  // The ray in three parts, cut at the ship and at the station.
+  layout(location = 0) out vec4 outNear;
+  layout(location = 1) out vec4 outMiddle;
+  layout(location = 2) out vec4 outFar;
   in vec2 vUv;
 
   uniform sampler3D uNoise;
@@ -95,6 +100,8 @@ const marchFragment = /* glsl */ `
   uniform vec3 uCamera;        // wrapped to the period
   uniform vec3 uFromStart;     // camera relative to where the flight began
   uniform float uShipDistance;
+  uniform float uStationDistance; // never less than uShipDistance
+  uniform vec3 uStation;          // relative to where the flight began
   uniform vec3 uEngine;        // relative to the camera
   uniform float uPower;
   uniform vec3 uStar;
@@ -106,7 +113,9 @@ const marchFragment = /* glsl */ `
   // Broad banks with open space between them. Cheap, so it also skips empty space.
   float bank(vec3 p, vec3 fromStart, out vec4 broad) {
     broad = textureLod(uNoise, p / PERIOD, 0.0);
-    float clearing = smoothstep(450.0, 1000.0, length(fromStart));
+    // The station's clearing covers all of it, so one cut at its centre is exact.
+    float clearing = smoothstep(450.0, 1000.0, length(fromStart))
+                   * smoothstep(430.0, 850.0, length(fromStart - uStation));
     return smoothstep(0.545, 0.70, broad.r) * clearing;
   }
 
@@ -152,19 +161,21 @@ const marchFragment = /* glsl */ `
     float phase = 0.85 + 0.32 * min(halo, 5.0);
 
     vec3 color = vec3(0.0);
-    float clear = 1.0; // transmittance
-    outNear = vec4(0.0);
-    bool passedShip = false;
+    float clear = 1.0; // transmittance of the current part
+    float total = 1.0; // and of the whole ray
+    vec4 parts[3] = vec4[3](vec4(0.0), vec4(0.0), vec4(0.0));
+    int part = 0;
 
     // Offset each pixel's steps so banding becomes fine grain, which the upscale hides.
     float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float t = 4.0 * dither;
     for (int i = 0; i < STEPS; i++) {
-      if (!passedShip && t > uShipDistance) {
-        outNear = vec4(color, 1.0 - clear);
-        passedShip = true;
+      while (part < 2 && t > (part == 0 ? uShipDistance : uStationDistance)) {
+        parts[part++] = vec4(color, 1.0 - clear);
+        color = vec3(0.0);
+        clear = 1.0;
       }
-      if (t > RANGE || clear < 0.015) break;
+      if (t > RANGE || total < 0.015) break;
 
       float stride = 4.0 + t * 0.045;
       vec3 p = uCamera + ray * t;
@@ -196,19 +207,23 @@ const marchFragment = /* glsl */ `
         float passes = exp(-d * stride * 0.014);
         color += clear * (1.0 - passes) * glow;
         clear *= passes;
+        total *= passes;
       }
       t += stride;
     }
-    outFull = vec4(color, 1.0 - clear);
-    if (!passedShip) outNear = outFull;
+    parts[part] = vec4(color, 1.0 - clear);
+    outNear = parts[0];
+    outMiddle = parts[1];
+    outFar = parts[2];
   }
 `
 
 const layerVertex = /* glsl */ `
+  uniform float uDepth;
   varying vec2 vUv;
   void main() {
     vUv = uv;
-    gl_Position = vec4(position.xy, 0.99998, 1.0); // just in front of the backdrop
+    gl_Position = vec4(position.xy, uDepth, 1.0);
   }
 `
 
@@ -254,14 +269,15 @@ function createNoise(renderer: THREE.WebGLRenderer) {
 }
 
 /**
- * Volumetric clouds. Each frame `render` marches them into two small images: the whole
- * view, and only the part nearer than the ship. `object` then draws the first behind
- * solid objects and the second over them, using the depth buffer to choose. That keeps
- * the ship's outline sharp even though the clouds are low resolution.
+ * Volumetric clouds. Each frame `render` marches them into three small images: up to the
+ * ship, from there to the station, and everything beyond. `object` draws them back to
+ * front, each at a depth just behind the thing it covers, so the depth buffer hides the
+ * parts that are out of sight. That keeps solid outlines sharp even though the clouds
+ * are low resolution. Solid things elsewhere need a cut of their own.
  */
-export function createClouds(renderer: THREE.WebGLRenderer) {
+export function createClouds(renderer: THREE.WebGLRenderer, station: THREE.Vector3) {
   const target = new THREE.WebGLRenderTarget(1, 1, {
-    count: 2,
+    count: 3,
     type: THREE.HalfFloatType,
     depthBuffer: false,
   })
@@ -272,6 +288,8 @@ export function createClouds(renderer: THREE.WebGLRenderer) {
     uCamera: { value: new THREE.Vector3() },
     uFromStart: { value: new THREE.Vector3() },
     uShipDistance: { value: 0 },
+    uStationDistance: { value: 0 },
+    uStation: { value: station },
     uEngine: { value: new THREE.Vector3() },
     uPower: { value: 0 },
     uStar: { value: STAR },
@@ -289,25 +307,28 @@ export function createClouds(renderer: THREE.WebGLRenderer) {
 
   const uTexel = { value: new THREE.Vector2() }
   const object = new THREE.Group()
-  const layer = (texture: THREE.Texture, depthFunc: THREE.DepthModes) => {
+  const layer = (texture: THREE.Texture, order: number) => {
+    const uDepth = { value: BACKDROP }
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(2, 2),
       new THREE.ShaderMaterial({
-        uniforms: { uClouds: { value: texture }, uTexel },
+        uniforms: { uClouds: { value: texture }, uTexel, uDepth },
         vertexShader: layerVertex,
         fragmentShader: layerFragment,
         transparent: true,
         premultipliedAlpha: true,
-        depthFunc,
         depthWrite: false,
       }),
     )
     mesh.frustumCulled = false
-    mesh.renderOrder = -1 // before the exhaust and dust
+    mesh.renderOrder = order // all before the exhaust and dust
     object.add(mesh)
+    return uDepth
   }
-  layer(target.textures[0], THREE.LessEqualDepth) // where nothing solid was drawn
-  layer(target.textures[1], THREE.GreaterDepth) // where something was
+  layer(target.textures[2], -3)
+  const middleDepth = layer(target.textures[1], -2)
+  layer(target.textures[0], -1).value = -1 // over everything
+  const point = new THREE.Vector3()
 
   return {
     object,
@@ -326,7 +347,11 @@ export function createClouds(renderer: THREE.WebGLRenderer) {
         (z + START.z) % PERIOD,
       )
       uniforms.uFromStart.value.copy(camera.position)
-      uniforms.uShipDistance.value = camera.position.distanceTo(ship.position)
+      const shipDistance = camera.position.distanceTo(ship.position)
+      uniforms.uShipDistance.value = shipDistance
+      uniforms.uStationDistance.value = Math.max(shipDistance, camera.position.distanceTo(station))
+      const behindShip = -point.copy(ship.position).applyMatrix4(camera.matrixWorldInverse).z + SHIP_RADIUS
+      middleDepth.value = point.set(0, 0, -behindShip).applyMatrix4(camera.projectionMatrix).z
       uniforms.uEngine.value
         .set(0, 1.5, -14)
         .applyQuaternion(ship.quaternion)

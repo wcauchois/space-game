@@ -14,6 +14,7 @@
     "vite": "^8.4.5"
   },
   "dependencies": {
-    "three": "^0.188.0"
+    "three": "^0.188.0",
+    "three-mesh-bvh": "^0.10.1"
   }
 }

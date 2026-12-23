@@ -20,7 +20,7 @@ function loadDistance() {
 
 /** Follows from behind. It lags the ship's turns and thrust so manoeuvres have weight. */
 export function createChaseCamera(flight: Flight) {
-  const camera = new PerspectiveCamera(FOV, 1, 0.5, 5000)
+  const camera = new PerspectiveCamera(FOV, 1, 2, 50000)
   const heading = flight.rotation.clone()
   const sway = new Vector3()
   const offset = new Vector3()

@@ -11,12 +11,14 @@ import { createExhaust } from './exhaust.ts'
 import { Flight, MAX_LIMIT, MIN_LIMIT } from './flight.ts'
 import { createHud } from './hud.ts'
 import { createInput } from './input.ts'
+import { createStation, STATION_POSITION } from './station.ts'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 
 const renderer = new THREE.WebGLRenderer({ antialias: true })
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
 renderer.toneMapping = THREE.NeutralToneMapping
+renderer.localClippingEnabled = true // for the station's cutaway
 app.append(renderer.domElement)
 
 const scene = new THREE.Scene()
@@ -40,7 +42,9 @@ const exhaust = createExhaust()
 ship.add(exhaust.object)
 const dust = createDust()
 scene.add(dust.object)
-const clouds = createClouds(renderer)
+const station = createStation()
+scene.add(station.object)
+const clouds = createClouds(renderer, STATION_POSITION)
 scene.add(clouds.object)
 
 const flight = new Flight()
@@ -66,12 +70,15 @@ function resize() {
 window.addEventListener('resize', resize)
 resize()
 
+const before = new THREE.Vector3()
 let last = performance.now()
 renderer.setAnimationLoop((now) => {
   const dt = THREE.MathUtils.clamp((now - last) / 1000, 0, 0.05)
   last = now
 
+  before.copy(flight.position)
   flight.update(dt, input.read())
+  station.collide(flight, before)
   ship.position.copy(flight.position)
   ship.quaternion.copy(flight.rotation)
   exhaust.update(now / 1000, flight.power)
@@ -83,10 +90,16 @@ renderer.setAnimationLoop((now) => {
     input.look.pitch = THREE.MathUtils.damp(input.look.pitch, 0, 6, dt)
   }
   updateCamera(dt, input.look)
+  station.reveal(camera, ship.position)
   dust.update(camera, flight.velocity)
-  hud.update(flight, camera, input.stick, input.isFlying())
+  hud.update(flight, camera, STATION_POSITION, input.stick, input.isFlying())
   clouds.render(camera, ship, flight.power)
   renderer.render(scene, camera)
+})
+
+station.load(scene.environment).catch((error) => {
+  console.error(error)
+  app.append('Could not load the station. If you use Git LFS, run "git lfs pull".')
 })
 
 try {

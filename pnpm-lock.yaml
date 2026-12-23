@@ -8,6 +8,9 @@ dependencies:
   three:
     specifier: ^0.188.0
     version: 0.188.0
+  three-mesh-bvh:
+    specifier: ^0.10.1
+    version: 0.10.1(three@0.188.0)
 
 devDependencies:
   '@types/three':
@@ -605,6 +608,14 @@ packages:
     resolution: {integrity: sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==}
     engines: {node: '>=6.0.0'}
     dev: true
+
+  /three-mesh-bvh@0.10.1(three@0.188.0):
+    resolution: {integrity: sha512-iFaMOwSfUV34x6t5b5rxjfQ/uiobViRUh2xEZhFsNjsFB20mYeNfSSkLgSibysLuxMA0yPXhSrXiTvZNBjKRIw==}
+    peerDependencies:
+      three: '>= 0.159.0'
+    dependencies:
+      three: 0.188.0
+    dev: false
 
   /three@0.188.0:
     resolution: {integrity: sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==}
