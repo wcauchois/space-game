@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import nebulaUrl from '../assets/nebula.webp'
 import shipUrl from '../assets/spaceship.glb?url'
 import { createChaseCamera } from './chase-camera.ts'
+import { createClouds } from './clouds.ts'
 import { createDust } from './dust.ts'
 import { createExhaust } from './exhaust.ts'
 import { Flight, MAX_LIMIT, MIN_LIMIT } from './flight.ts'
@@ -39,6 +40,8 @@ const exhaust = createExhaust()
 ship.add(exhaust.object)
 const dust = createDust()
 scene.add(dust.object)
+const clouds = createClouds(renderer)
+scene.add(clouds.object)
 
 const flight = new Flight()
 flight.rotation.copy(ship.quaternion)
@@ -57,6 +60,7 @@ function resize() {
   const { clientWidth: width, clientHeight: height } = app
   renderer.setSize(width, height)
   camera.aspect = width / height
+  clouds.resize(width, height)
 }
 window.addEventListener('resize', resize)
 resize()
@@ -80,6 +84,7 @@ renderer.setAnimationLoop((now) => {
   updateCamera(dt, input.look)
   dust.update(camera, flight.velocity)
   hud.update(flight, camera, input.stick, input.isFlying())
+  clouds.render(camera, ship, flight.power)
   renderer.render(scene, camera)
 })
 
