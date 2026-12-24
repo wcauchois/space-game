@@ -67,6 +67,41 @@ export function nearestPoint(solid: Solid, point: Vector3, result: Vector3) {
     .add(solid.position)
 }
 
+const along = new Vector3()
+
+/** Distance in metres from one point towards another to the first solid in between, or null. */
+export function firstHit(from: Vector3, to: Vector3, solids: readonly Solid[]) {
+  const length = along.subVectors(to, from).length()
+  if (length === 0) return null
+  along.divideScalar(length)
+  let first: number | null = null
+  for (const solid of solids) {
+    // Most are nowhere near the line, so rule those out cheaply.
+    centre.subVectors(solid.position, from)
+    const ahead = Math.min(Math.max(centre.dot(along), 0), length)
+    if (centre.addScaledVector(along, -ahead).lengthSq() > solid.reach ** 2) continue
+    const distance = raycast(solid, from, along, first ?? length)
+    if (distance !== null) first = distance
+  }
+  return first
+}
+
+export const blocked = (from: Vector3, to: Vector3, solids: readonly Solid[]) =>
+  firstHit(from, to, solids) !== null
+
+/** Whether something small moving between two points hits the ship. */
+export function hitsShip(flight: Flight, from: Vector3, to: Vector3) {
+  inverse.copy(flight.rotation).invert()
+  relative.subVectors(from, flight.position).applyQuaternion(inverse)
+  along.subVectors(to, from).applyQuaternion(inverse)
+  const lengthSq = along.lengthSq()
+  return HULL.some((sphere) => {
+    centre.subVectors(sphere.centre, relative)
+    const at = lengthSq > 0 ? Math.min(Math.max(centre.dot(along) / lengthSq, 0), 1) : 0
+    return centre.addScaledVector(along, -at).length() < sphere.radius + 0.5
+  })
+}
+
 let hardest = 0 // fastest contact so far in this call to `collide`
 
 /** Push the ship out of one solid. Returns whether they touched. */

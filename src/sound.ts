@@ -12,6 +12,7 @@ export interface SoundState {
   thrusters: number // sideways and braking thrust, 0 to 1
   beam: 'off' | 'missing' | 'cutting'
   damage: number // of the rock being cut, 0 to 1
+  lock: number // on to a raider, 0 to 1
 }
 
 type Playable = AudioBufferSourceNode | OscillatorNode
@@ -141,10 +142,11 @@ export function buildSounds(context: BaseAudioContext, output: AudioNode) {
   }
 
   let lastPickup = -1
+  let nextBeep = 0
   let run = 0 // pickups in quick succession climb in pitch
 
   return {
-    update({ power, speed, thrusters, beam, damage }: SoundState) {
+    update({ power, speed, thrusters, beam, damage, lock }: SoundState) {
       const push = Math.min(power, 1.6)
       ease(engineLevel.gain, 0.16 + push * 0.42)
       ease(engineTone.frequency, 85 + push * 330 + Math.min(speed, 700) * 0.25)
@@ -155,6 +157,11 @@ export function buildSounds(context: BaseAudioContext, output: AudioNode) {
       ease(beamLevel.gain, beam === 'off' ? 0 : 0.085, 0.03)
       ease(beamTone.frequency, beam === 'cutting' ? 900 + damage * 1800 : 600)
       ease(sizzleLevel.gain, beam === 'cutting' ? 0.12 + damage * 0.16 : 0, 0.04)
+      // Beeps come faster and higher until the lock is complete.
+      if (lock > 0 && context.currentTime > nextBeep) {
+        nextBeep = context.currentTime + (lock === 1 ? 0.12 : 0.34 - lock * 0.2)
+        strike(oscillator('square', 620 + lock * 500), lock === 1 ? 0.1 : 0.08, 0.09, filter('lowpass', 2200))
+      }
     },
     /** A rock breaking. `size` is its radius in metres. */
     crack(size: number, distance: number) {
@@ -185,6 +192,40 @@ export function buildSounds(context: BaseAudioContext, output: AudioNode) {
       lastPickup = now
       const scale = [0, 2, 4, 7, 9, 12, 14, 16]
       note(440 * 2 ** ((scale[run] + ORE_KINDS.indexOf(ore) * 5) / 12), 0.13, 0.28)
+    },
+    alarm() {
+      for (let i = 0; i < 6; i++) {
+        strike(oscillator('sawtooth', i % 2 ? 440 : 587), 0.34, 0.3, filter('lowpass', 1800), i * 0.24)
+      }
+    },
+    /** A raider's gun. */
+    shot(distance: number) {
+      const near = 1 / (1 + (distance / 160) ** 2)
+      strike(drop(900, 180, 0.13, 'sawtooth'), 0.4 * near, 0.14, filter('lowpass', 3000))
+    },
+    launched() {
+      const tone = filter('bandpass', 500, 0.8)
+      tone.frequency.exponentialRampToValueAtTime(2600, context.currentTime + 0.5)
+      strike(noise(hiss, false), 0.7, 0.9, tone)
+      strike(drop(150, 50, 0.3), 0.4, 0.35)
+    },
+    exploded(distance: number, big: boolean) {
+      const near = 1 / (1 + (distance / 350) ** 2)
+      const seconds = big ? 2.2 : 0.9
+      const tone = filter('lowpass', big ? 3200 : 4200)
+      tone.frequency.exponentialRampToValueAtTime(120, context.currentTime + seconds)
+      strike(noise(hiss, false), (big ? 1.5 : 0.8) * near, seconds, tone)
+      strike(drop(110, 26, seconds), (big ? 0.9 : 0.4) * near, seconds)
+    },
+    hurt(stoppedBy: 'shield' | 'hull') {
+      if (stoppedBy === 'shield') {
+        strike(drop(1300, 420, 0.22, 'triangle'), 0.55, 0.3)
+        strike(noise(hiss, false), 0.3, 0.15, filter('highpass', 2500))
+      } else {
+        strike(noise(rumble, false), 1.6, 0.35, filter('lowpass', 1800))
+        strike(drop(140, 45, 0.3), 0.5, 0.35)
+        strike(oscillator('square', 210), 0.09, 0.25, filter('bandpass', 1100, 5))
+      }
     },
     docked() {
       strike(drop(80, 35, 0.6), 0.8, 0.7)

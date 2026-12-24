@@ -115,6 +115,13 @@ export function createDocking(station: { matrixWorld: Matrix4 }) {
       else if (state === 'docked') state = 'undocking'
       else if (state === 'free' && readiness(flight) === 'ready') state = 'docking'
     },
+    /** Put the ship straight into the port. */
+    hold(flight: Flight) {
+      flight.position.copy(axis).addScaledVector(outward, DOCKED_AT)
+      flight.velocity.set(0, 0, 0)
+      flight.rotation.copy(attitude)
+      state = 'docked'
+    },
     /** Fly the ship for one frame. Call instead of flight.update while engaged. */
     update(dt: number, flight: Flight) {
       if (dt <= 0) return

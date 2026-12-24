@@ -13,7 +13,9 @@ interface Events {
   dock(): void
   sell(): void
   buy(number: number): void // counting from 1
+  repair(): void
   toggleMute(): void
+  fire(): void
   changeLimit(steps: number): void
   zoom(pixels: number): void
 }
@@ -61,6 +63,7 @@ export function createInput(element: HTMLElement, events: Events) {
     if (event.code === 'KeyV' && !event.repeat) events.toggleCoupled()
     if (event.code === 'KeyF' && !event.repeat) events.dock()
     if (event.code === 'KeyR' && !event.repeat) events.sell()
+    if (event.code === 'KeyT' && !event.repeat) events.repair()
     if (event.code === 'KeyM' && !event.repeat) events.toggleMute()
     const digit = /^Digit([1-9])$/.exec(event.code)
     if (digit && !event.repeat) events.buy(Number(digit[1]))
@@ -75,7 +78,9 @@ export function createInput(element: HTMLElement, events: Events) {
   // The click that starts the flight comes too early to fire: isFlying is still false.
   element.addEventListener('mousedown', (event) => {
     if (event.button === 0 && isFlying()) mining = true
+    if (event.button === 2 && isFlying()) events.fire()
   })
+  element.addEventListener('contextmenu', (event) => event.preventDefault())
   document.addEventListener('mouseup', (event) => {
     if (event.button === 0) mining = false
   })

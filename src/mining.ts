@@ -3,6 +3,7 @@ import type { createAsteroids, Rock } from './asteroids.ts'
 import { type Cargo, type Ore, ORES } from './cargo.ts'
 import { nearestPoint, raycast, type Solid } from './collision.ts'
 import type { Flight } from './flight.ts'
+import { createSparks, glow } from './sparks.ts'
 
 const RANGE = 220 // metres from the ship
 const AIM_HELP = 0.04 // how far off the crosshair a rock may be, in metres per metre
@@ -12,7 +13,7 @@ const MAX_NUGGETS = 300
 const PULL_SPEED = 45
 const COLLECT_RANGE = 13
 
-const MAX_SPARKS = 700
+const SPARKS = 700
 
 interface Events {
   cracked(rock: Rock): void
@@ -32,81 +33,6 @@ export interface Target {
 }
 
 const spread = (size: number) => (Math.random() - 0.5) * 2 * size
-const glow = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }
-
-/** Short-lived glowing points, for the beam's sparks and for bursts. */
-function createSparks() {
-  const position = new THREE.BufferAttribute(new Float32Array(MAX_SPARKS * 3), 3)
-  const colour = new THREE.BufferAttribute(new Float32Array(MAX_SPARKS * 3), 3)
-  const size = new THREE.BufferAttribute(new Float32Array(MAX_SPARKS), 1)
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', position)
-  geometry.setAttribute('colour', colour)
-  geometry.setAttribute('size', size)
-  const uniforms = { uPixels: { value: 1 } }
-  const object = new THREE.Points(
-    geometry,
-    new THREE.ShaderMaterial({
-      ...glow,
-      uniforms,
-      vertexShader: /* glsl */ `
-        attribute vec3 colour;
-        attribute float size;
-        uniform float uPixels;
-        varying vec3 vColour;
-        void main() {
-          vColour = colour;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = size > 0.0 ? clamp(size * uPixels / gl_Position.w, 2.0, 400.0) : 0.0;
-        }`,
-      fragmentShader: /* glsl */ `
-        varying vec3 vColour;
-        void main() {
-          float d = length(gl_PointCoord - 0.5) * 2.0;
-          gl_FragColor = vec4(vColour * pow(max(1.0 - d, 0.0), 1.6), 1.0);
-        }`,
-    }),
-  )
-  object.frustumCulled = false
-  const sparks = Array.from({ length: MAX_SPARKS }, () => ({
-    velocity: new THREE.Vector3(),
-    colour: new THREE.Color(),
-    size: 0,
-    age: 1,
-    life: 1,
-  }))
-  let next = 0
-
-  return {
-    object,
-    emit(at: THREE.Vector3, velocity: THREE.Vector3, tint: THREE.Color, metres: number, life: number) {
-      const spark = sparks[next]
-      spark.velocity.copy(velocity)
-      spark.colour.copy(tint)
-      spark.size = metres
-      spark.age = 0
-      spark.life = life
-      position.setXYZ(next, at.x, at.y, at.z)
-      next = (next + 1) % MAX_SPARKS
-    },
-    update(dt: number, pixels: number) {
-      uniforms.uPixels.value = pixels
-      sparks.forEach((spark, i) => {
-        spark.age += dt
-        const left = 1 - spark.age / spark.life
-        if (left <= 0) {
-          size.setX(i, 0)
-          return
-        }
-        const { velocity: v, colour: c } = spark
-        position.setXYZ(i, position.getX(i) + v.x * dt, position.getY(i) + v.y * dt, position.getZ(i) + v.z * dt)
-        colour.setXYZ(i, c.r * left, c.g * left, c.b * left)
-        size.setX(i, spark.size * (1.4 - 0.4 * left))
-      })
-      position.needsUpdate = colour.needsUpdate = size.needsUpdate = true
-    },
-  }
-}
 
 function createNuggetMesh() {
   const material = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.4, flatShading: true })
@@ -127,7 +53,7 @@ function createNuggetMesh() {
 /** The mining beam, the ore it frees, and pulling that ore into the hold. */
 export function createMining(asteroids: ReturnType<typeof createAsteroids>, cargo: Cargo, events: Events) {
   const object = new THREE.Group()
-  const sparks = createSparks()
+  const sparks = createSparks(SPARKS)
   const nuggetMesh = createNuggetMesh()
   const beamGeometry = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5)
   const beams = MUZZLES.flatMap((muzzle) =>
@@ -198,13 +124,13 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
     }
   }
 
-  function release(rock: Rock, count: number) {
+  function release(ore: Ore, count: number, from: THREE.Vector3, drift: THREE.Vector3, size: number) {
     for (let i = 0; i < count; i++) {
       if (nuggets.length >= MAX_NUGGETS) nuggets.shift()
       nuggets.push({
-        ore: rock.ore,
-        position: new THREE.Vector3(spread(0.6), spread(0.6), spread(0.6)).multiplyScalar(rock.scale).add(rock.position),
-        velocity: new THREE.Vector3(spread(9), spread(9), spread(9)).add(rock.loose.velocity),
+        ore,
+        position: new THREE.Vector3(spread(0.6), spread(0.6), spread(0.6)).multiplyScalar(size).add(from),
+        velocity: new THREE.Vector3(spread(9), spread(9), spread(9)).add(drift),
         spin: new THREE.Vector3(spread(2), spread(2), spread(2)),
       })
     }
@@ -232,6 +158,7 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
 
   return {
     object,
+    release,
     get target() {
       return target
     },
@@ -257,7 +184,7 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
         if (rock.damage >= 1) {
           burst(rock)
           events.cracked(rock)
-          release(rock, asteroids.crack(rock))
+          release(rock.ore, asteroids.crack(rock), rock.position, rock.loose.velocity, rock.scale)
           target = null
         }
       }

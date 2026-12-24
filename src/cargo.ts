@@ -74,6 +74,19 @@ export function createCargo() {
       tonnes[ore]++
       save()
     },
+    earn(amount: number) {
+      credits += amount
+      save()
+    },
+    pay(amount: number) {
+      credits = Math.max(0, credits - amount)
+      save()
+    },
+    /** Lose everything in the hold. */
+    lose() {
+      for (const ore of ORE_KINDS) tonnes[ore] = 0
+      save()
+    },
     /** Returns the credits earned. */
     sellAll() {
       const earned = this.value

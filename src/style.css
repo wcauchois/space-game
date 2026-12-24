@@ -34,6 +34,8 @@ canvas {
   .nose,
   .drift,
   .rock,
+  .lock,
+  .raider,
   .target {
     position: absolute;
     top: 0;
@@ -87,6 +89,85 @@ canvas {
 
     &.outside i {
       background: currentColor;
+    }
+  }
+
+  .raider {
+    color: #ff5a4a;
+
+    i {
+      position: absolute;
+      width: 34px;
+      height: 34px;
+      translate: -50% -50%;
+      border-radius: 50%;
+      /* Fills up clockwise while locking on. */
+      background: conic-gradient(#ffd34a calc(var(--lock) * 1turn), #ff5a4a88 0);
+      mask: radial-gradient(circle, #0000 14px, #000 15px);
+    }
+
+    span {
+      position: absolute;
+      top: 20px;
+      translate: -50%;
+      font-size: 13px;
+      color: #ffd9d0; /* red text gets lost against the orange clouds */
+      white-space: nowrap;
+    }
+
+    &.locked i {
+      scale: 1.35;
+      background: #ffd34a;
+    }
+
+    &.outside i {
+      width: 16px;
+      height: 16px;
+      background: currentColor;
+      mask: none;
+    }
+  }
+
+  .lock::before {
+    content: '';
+    position: absolute;
+    width: calc(var(--radius) * 2);
+    height: calc(var(--radius) * 2);
+    translate: -50% -50%;
+    box-sizing: border-box;
+    border: 1px dashed #ff5a4a88;
+    border-radius: 50%;
+  }
+
+  .hurt {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    box-shadow: inset 0 0 140px #4ab0ff99;
+
+    &.bare {
+      box-shadow: inset 0 0 160px #ff3a20cc;
+    }
+  }
+
+  .defence {
+    position: absolute;
+    right: 214px;
+    bottom: 28px;
+    width: 150px;
+    font-size: 14px;
+    line-height: 1.6;
+
+    .hull i {
+      background: #7dffa8;
+    }
+
+    &.weak .hull i {
+      background: #ff5a4a;
+    }
+
+    .missiles span {
+      letter-spacing: 1px;
     }
   }
 
@@ -207,6 +288,11 @@ canvas {
 
     &:empty {
       display: none;
+    }
+
+    &.urgent {
+      background: #4a0d08cc;
+      color: #ffd9d0;
     }
   }
 

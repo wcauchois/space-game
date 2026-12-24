@@ -1,18 +1,29 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
 import { type Cargo, ORE_KINDS, ORES, UPGRADE_KINDS, UPGRADES } from './cargo.ts'
+import type { Combat } from './combat.ts'
+import { type Defence, HULL, SHIELD } from './defence.ts'
 import type { Flight } from './flight.ts'
 import type { Target } from './mining.ts'
+import { LOCK_CONE, RACK } from './missiles.ts'
 
 const STICK_RADIUS = 90 // pixels on screen at full deflection
 
 const markup = `
   <div class="target"><i></i><span></span></div>
   <div class="rock"><span></span><div class="bar"><i></i></div></div>
+  <div class="raiders"></div>
+  <div class="lock"></div>
   <div class="nose"></div>
   <div class="drift"></div>
   <div class="ring"></div>
   <div class="stick"></div>
   <div class="prompt"></div>
+  <div class="hurt"></div>
+  <div class="defence">
+    <div class="shield">Shield <div class="bar"><i></i></div></div>
+    <div class="hull">Hull <div class="bar"><i></i></div></div>
+    <div class="missiles">Missiles <span></span></div>
+  </div>
   <div class="readout">
     <div><b class="speed">0</b> m/s</div>
     <div class="bar"><i></i></div>
@@ -34,8 +45,10 @@ const markup = `
       <dt>X</dt><dd>Space brake</dd>
       <dt>V</dt><dd>Coupled / decoupled</dd>
       <dt>Hold click</dt><dd>Mine</dd>
+      <dt>Right click</dt><dd>Fire a missile once locked on</dd>
       <dt>F</dt><dd>Dock / undock</dd>
       <dt>R</dt><dd>Sell cargo when docked</dd>
+      <dt>T</dt><dd>Repair hull when docked</dd>
       <dt>1 to 4</dt><dd>Buy upgrades when docked</dd>
       <dt>Wheel</dt><dd>Speed limit</dd>
       <dt>Z + mouse</dt><dd>Look around</dd>
@@ -54,7 +67,7 @@ function miningPrompt(target: Target | null, cargo: Cargo) {
 
 const money = (credits: number) => credits.toLocaleString('en')
 
-function dockPanel(cargo: Cargo) {
+function dockPanel(cargo: Cargo, defence: Defence) {
   const ores = ORE_KINDS.filter((ore) => cargo.tonnes[ore] > 0).map((ore) => {
     const { name, price } = ORES[ore]
     const tonnes = cargo.tonnes[ore]
@@ -73,7 +86,13 @@ function dockPanel(cargo: Cargo) {
     return `<tr class="${affordable ? 'affordable' : ''}"><td><kbd>${i + 1}</kbd> ${name}</td><td>${change}</td>
       <td>${price === null ? 'Best' : money(price)}</td></tr>`
   })
-  return `<h1>Trade</h1>${trade}
+  const price = defence.repairPrice
+  const repair =
+    price > 0
+      ? `<h1>Hull at ${Math.ceil(defence.hull)}%</h1>
+        <div class="total">${cargo.credits > 0 ? `Press T to repair for ${money(Math.min(price, cargo.credits))} credits` : 'Repairs cost credits. Sell some cargo first'}</div>`
+      : ''
+  return `<h1>Trade</h1>${trade}${repair}
     <h1>Upgrades</h1><table>${upgrades.join('')}</table>
     <div class="total">Press 1 to ${UPGRADE_KINDS.length} to buy. You have ${money(cargo.credits)} credits</div>`
 }
@@ -100,6 +119,13 @@ export function createHud(parent: HTMLElement) {
   const bar = find('.readout .bar i')
   const limit = find('.limit')
   const mode = find('.mode')
+  const lockRing = find('.lock')
+  const hurt = find('.hurt')
+  const defencePanel = find('.defence')
+  const shieldBar = find('.shield i')
+  const hullBar = find('.hull i')
+  const missileRack = find('.missiles span')
+  const raiderMarks: HTMLElement[] = []
   const point = new Vector3()
 
   function place(element: HTMLElement, at: Vector3) {
@@ -116,7 +142,7 @@ export function createHud(parent: HTMLElement) {
   }
 
   // Mark a place, or if it is out of view, the edge of the screen on the way to it.
-  function pointOut(goal: Vector3, metres: number, camera: PerspectiveCamera) {
+  function pointOut(element: HTMLElement, goal: Vector3, camera: PerspectiveCamera) {
     point.copy(goal).applyMatrix4(camera.matrixWorldInverse)
     const behind = point.z > 0
     if (behind) point.z = -point.z
@@ -124,10 +150,42 @@ export function createHud(parent: HTMLElement) {
     const scale = Math.max(Math.abs(point.x) / 0.92, Math.abs(point.y) / 0.88)
     const outside = behind || scale > 1
     if (outside && scale > 0) point.divideScalar(scale)
-    place(target, point)
-    target.classList.toggle('outside', outside)
-    targetLabel.textContent =
-      metres < 1000 ? `Dock ${metres.toFixed(0)} m` : `Dock ${(metres / 1000).toFixed(1)} km`
+    place(element, point)
+    element.classList.toggle('outside', outside)
+  }
+
+  function showCombat(flight: Flight, camera: PerspectiveCamera, combat: Combat, defence: Defence) {
+    const { raiders, missiles } = combat
+    while (raiderMarks.length < raiders.length) {
+      const mark = document.createElement('div')
+      mark.className = 'raider'
+      mark.innerHTML = '<i></i><span></span>'
+      find('.raiders').append(mark)
+      raiderMarks.push(mark)
+    }
+    raiderMarks.forEach((mark, i) => {
+      const raider = raiders[i]
+      mark.hidden = !raider
+      if (!raider) return
+      pointOut(mark, raider.position, camera)
+      mark.lastElementChild!.textContent = `${raider.position.distanceTo(flight.position).toFixed(0)} m`
+      const progress = raider === missiles.target ? missiles.progress : 0
+      mark.style.setProperty('--lock', String(progress))
+      mark.classList.toggle('locked', progress === 1)
+    })
+    lockRing.hidden = raiders.length === 0
+    if (!lockRing.hidden) {
+      mark(lockRing, direction.set(0, 0, 1).applyQuaternion(flight.rotation), camera)
+      const radius = (Math.tan(LOCK_CONE) * camera.projectionMatrix.elements[5] * parent.clientHeight) / 2
+      lockRing.style.setProperty('--radius', `${radius}px`)
+    }
+
+    shieldBar.style.width = `${(defence.shield / SHIELD) * 100}%`
+    hullBar.style.width = `${(defence.hull / HULL) * 100}%`
+    defencePanel.classList.toggle('weak', defence.hull < HULL * 0.35)
+    missileRack.textContent = '▮'.repeat(missiles.rack) + '▯'.repeat(RACK - missiles.rack)
+    hurt.style.opacity = String(Math.max(0, 1 - defence.sinceHit * 3))
+    hurt.classList.toggle('bare', defence.shield === 0)
   }
 
   let shownTrade = ''
@@ -139,6 +197,8 @@ export function createHud(parent: HTMLElement) {
       docking: { port: Vector3; docked: boolean; prompt(flight: Flight): string },
       mining: { target: Target | null },
       cargo: Cargo,
+      combat: Combat,
+      defence: Defence,
       stick: { x: number; y: number },
       flying: boolean,
     ) {
@@ -151,8 +211,16 @@ export function createHud(parent: HTMLElement) {
       root.classList.toggle('decoupled', !flight.coupled)
 
       target.hidden = docking.docked
-      pointOut(docking.port, flight.position.distanceTo(docking.port), camera)
-      prompt.textContent = docking.prompt(flight) || miningPrompt(mining.target, cargo)
+      pointOut(target, docking.port, camera)
+      const away = flight.position.distanceTo(docking.port)
+      targetLabel.textContent = away < 1000 ? `Dock ${away.toFixed(0)} m` : `Dock ${(away / 1000).toFixed(1)} km`
+      showCombat(flight, camera, combat, defence)
+
+      const { target: locked, progress, rack } = combat.missiles
+      const fire = !locked || progress < 1 ? '' : rack > 0 ? 'Locked on. Right-click to fire' : 'No missiles ready'
+      const urgent = defence.destroyed ? 'Ship destroyed. Your cargo is lost' : combat.notice || fire
+      prompt.textContent = urgent || docking.prompt(flight) || miningPrompt(mining.target, cargo)
+      prompt.classList.toggle('urgent', urgent !== '')
 
       rock.hidden = !mining.target
       if (mining.target) {
@@ -164,10 +232,10 @@ export function createHud(parent: HTMLElement) {
       hold.textContent = `${cargo.used} / ${cargo.capacity} t`
       credits.textContent = money(cargo.credits)
       trade.hidden = !docking.docked
-      const state = `${docking.docked} ${cargo.credits} ${cargo.used}`
+      const state = `${docking.docked} ${cargo.credits} ${cargo.used} ${defence.hull}`
       if (state !== shownTrade) {
         shownTrade = state
-        trade.innerHTML = dockPanel(cargo)
+        trade.innerHTML = dockPanel(cargo, defence)
       }
       mark(nose, direction.set(0, 0, 1).applyQuaternion(flight.rotation), camera)
       if (metres > 2) mark(drift, direction.copy(flight.velocity).normalize(), camera)

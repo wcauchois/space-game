@@ -9,6 +9,9 @@ import { createCargo, UPGRADE_KINDS } from './cargo.ts'
 import { createChaseCamera } from './chase-camera.ts'
 import { createClouds } from './clouds.ts'
 import { collide, reveal } from './collision.ts'
+import { createCombat } from './combat.ts'
+import { createCombatView } from './combat-view.ts'
+import { createDefence } from './defence.ts'
 import { createDocking } from './docking.ts'
 import { createDust } from './dust.ts'
 import { createExhaust } from './exhaust.ts'
@@ -52,7 +55,8 @@ const station = createStation()
 scene.add(station.object)
 const docking = createDocking(station.object)
 scene.add(docking.object)
-const clouds = createClouds(renderer, new THREE.Line3(STATION_POSITION, BELT_END))
+const clearing = new THREE.Line3(STATION_POSITION, BELT_END)
+const clouds = createClouds(renderer, clearing)
 scene.add(clouds.object)
 const asteroids = createAsteroids(clouds.noise, scene.environment)
 scene.add(asteroids.object)
@@ -64,6 +68,29 @@ const mining = createMining(asteroids, cargo, {
   collected: (ore) => sound.play((sounds) => sounds.collect(ore)),
 })
 scene.add(mining.object)
+const defence = createDefence()
+const combat = createCombat(cargo, defence, clearing, docking.port, {
+  raid: () => sound.play((sounds) => sounds.alarm()),
+  shot: (distance) => sound.play((sounds) => sounds.shot(distance)),
+  hurt: (stoppedBy) => {
+    combatView.impact(flight, stoppedBy)
+    sound.play((sounds) => sounds.hurt(stoppedBy))
+  },
+  launched: () => sound.play((sounds) => sounds.launched()),
+  exploded: (position, velocity, size) => {
+    combatView.explode(position, velocity, size)
+    const distance = position.distanceTo(flight.position)
+    sound.play((sounds) => sounds.exploded(distance, size === 'ship'))
+  },
+  // Raiders carry what they took from others.
+  killed: ({ position, velocity }) => {
+    const drift = velocity.clone().multiplyScalar(0.3)
+    mining.release('copper', 3, position, drift, 8)
+    if (Math.random() < 0.5) mining.release('gold', 1, position, drift, 8)
+  },
+})
+const combatView = createCombatView(combat)
+scene.add(combatView.object)
 
 const flight = new Flight()
 flight.engine = cargo.strength('engine')
@@ -74,7 +101,9 @@ const input = createInput(renderer.domElement, {
   toggleCoupled: () => {
     flight.coupled = !flight.coupled
   },
-  dock: () => docking.toggle(flight),
+  dock: () => {
+    if (!defence.destroyed) docking.toggle(flight)
+  },
   sell: () => {
     if (!docking.docked) return
     const earned = cargo.sellAll()
@@ -87,7 +116,16 @@ const input = createInput(renderer.domElement, {
     flight.engine = cargo.strength('engine')
     sound.play((sounds) => (bought ? sounds.bought() : sounds.refused()))
   },
+  repair: () => {
+    if (!docking.docked) return
+    const repaired = defence.repair(cargo)
+    sound.play((sounds) => (repaired ? sounds.bought() : sounds.refused()))
+  },
   toggleMute: () => sound.toggleMute(),
+  fire: () => {
+    if (docking.engaged || defence.destroyed) return
+    if (!combat.fire(flight)) sound.play((sounds) => sounds.refused())
+  },
   changeLimit: (steps) => {
     flight.speedLimit = THREE.MathUtils.clamp(flight.speedLimit + steps * 10, MIN_LIMIT, flight.maxLimit)
   },
@@ -108,19 +146,45 @@ const before = new THREE.Vector3()
 let last = performance.now()
 let wasDocked = false
 let lastImpact = 0
+let wreckedFor = 0 // seconds since the ship was destroyed
+
+function loseShip() {
+  combatView.explode(flight.position, flight.velocity, 'ship')
+  sound.play((sounds) => sounds.exploded(0, true))
+  combat.shipLost()
+  cargo.lose()
+  flight.velocity.set(0, 0, 0)
+  flight.power = 0
+  ship.visible = false
+}
+
+function replaceShip() {
+  wreckedFor = 0
+  defence.restore()
+  docking.hold(flight)
+  ship.visible = true
+}
+
 renderer.setAnimationLoop((now) => {
   const dt = THREE.MathUtils.clamp((now - last) / 1000, 0, 0.05)
   last = now
 
   before.copy(flight.position)
-  if (docking.engaged) {
+  if (defence.destroyed) {
+    wreckedFor += dt
+    input.stick.x = input.stick.y = 0
+    if (wreckedFor > 3.5) replaceShip()
+  } else if (docking.engaged) {
     docking.update(dt, flight)
     input.stick.x = input.stick.y = 0 // so the ship does not swerve when released
   } else {
-    flight.update(dt, input.read())
+    const controls = input.read()
+    // Raiders jam the boost. Otherwise running away would always work.
+    if (combat.active) controls.boost = false
+    flight.update(dt, controls)
   }
   asteroids.update(dt)
-  if (!docking.docked) {
+  if (!docking.docked && !defence.destroyed) {
     const impact = collide(dt, flight, before, solids())
     if (impact > 4 && now - lastImpact > 120) {
       lastImpact = now
@@ -131,7 +195,10 @@ renderer.setAnimationLoop((now) => {
     wasDocked = docking.docked
     sound.play((sounds) => (wasDocked ? sounds.docked() : sounds.undocked()))
   }
-  mining.update(dt, flight, input.isMining(), !docking.engaged, camera.position, station.solids)
+  const alive = !defence.destroyed
+  combat.update(dt, flight, before, camera.position, docking.engaged || !alive, asteroids.rocks, station.solids)
+  if (alive && defence.destroyed) loseShip()
+  mining.update(dt, flight, input.isMining(), !docking.engaged && !defence.destroyed, camera.position, station.solids)
   const { x, y, z } = flight.acceleration
   sound.play((sounds) =>
     sounds.update({
@@ -140,6 +207,7 @@ renderer.setAnimationLoop((now) => {
       thrusters: Math.hypot(x, y, Math.min(z, 0)) / 60,
       beam: !mining.firing ? 'off' : mining.target ? 'cutting' : 'missing',
       damage: mining.target?.rock.damage ?? 0,
+      lock: combat.missiles.target ? combat.missiles.progress : 0,
     }),
   )
   docking.animate(now / 1000, flight)
@@ -157,8 +225,9 @@ renderer.setAnimationLoop((now) => {
   reveal(camera, ship.position, solids())
   asteroids.show(camera)
   mining.show(dt, camera, ship, renderer.domElement.height)
+  combatView.show(dt, now / 1000, camera, renderer.domElement.height)
   dust.update(camera, flight.velocity)
-  hud.update(flight, camera, docking, mining, cargo, input.stick, input.isFlying())
+  hud.update(flight, camera, docking, mining, cargo, combat, defence, input.stick, input.isFlying())
   clouds.render(camera, ship, flight.power)
   renderer.render(scene, camera)
 })
@@ -166,6 +235,11 @@ renderer.setAnimationLoop((now) => {
 station.load(scene.environment).catch((error) => {
   console.error(error)
   app.append('Could not load the station. If you use Git LFS, run "git lfs pull".')
+})
+
+combatView.load(scene.environment).catch((error) => {
+  console.error(error)
+  app.append('Could not load the raiders. If you use Git LFS, run "git lfs pull".')
 })
 
 try {
