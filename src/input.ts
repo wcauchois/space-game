@@ -12,6 +12,8 @@ interface Events {
   toggleCoupled(): void
   dock(): void
   sell(): void
+  buy(number: number): void // counting from 1
+  toggleMute(): void
   changeLimit(steps: number): void
   zoom(pixels: number): void
 }
@@ -59,6 +61,9 @@ export function createInput(element: HTMLElement, events: Events) {
     if (event.code === 'KeyV' && !event.repeat) events.toggleCoupled()
     if (event.code === 'KeyF' && !event.repeat) events.dock()
     if (event.code === 'KeyR' && !event.repeat) events.sell()
+    if (event.code === 'KeyM' && !event.repeat) events.toggleMute()
+    const digit = /^Digit([1-9])$/.exec(event.code)
+    if (digit && !event.repeat) events.buy(Number(digit[1]))
     if (!FLIGHT_KEYS.has(event.code)) return
     event.preventDefault()
     keys.add(event.code)

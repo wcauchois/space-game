@@ -5,17 +5,18 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import nebulaUrl from '../assets/nebula.webp'
 import shipUrl from '../assets/spaceship.glb?url'
 import { BELT_END, createAsteroids } from './asteroids.ts'
-import { createCargo } from './cargo.ts'
+import { createCargo, UPGRADE_KINDS } from './cargo.ts'
 import { createChaseCamera } from './chase-camera.ts'
 import { createClouds } from './clouds.ts'
 import { collide, reveal } from './collision.ts'
 import { createDocking } from './docking.ts'
 import { createDust } from './dust.ts'
 import { createExhaust } from './exhaust.ts'
-import { Flight, MAX_LIMIT, MIN_LIMIT } from './flight.ts'
+import { Flight, MIN_LIMIT } from './flight.ts'
 import { createHud } from './hud.ts'
 import { createInput } from './input.ts'
 import { createMining } from './mining.ts'
+import { createSound } from './sound.ts'
 import { createStation, STATION_POSITION } from './station.ts'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
@@ -56,10 +57,16 @@ scene.add(clouds.object)
 const asteroids = createAsteroids(clouds.noise, scene.environment)
 scene.add(asteroids.object)
 const cargo = createCargo()
-const mining = createMining(asteroids, cargo)
+const sound = createSound()
+const mining = createMining(asteroids, cargo, {
+  cracked: ({ scale, position }) =>
+    sound.play((sounds) => sounds.crack(scale, position.distanceTo(flight.position))),
+  collected: (ore) => sound.play((sounds) => sounds.collect(ore)),
+})
 scene.add(mining.object)
 
 const flight = new Flight()
+flight.engine = cargo.strength('engine')
 flight.rotation.copy(ship.quaternion)
 const { camera, zoom, update: updateCamera } = createChaseCamera(flight)
 const hud = createHud(app)
@@ -69,10 +76,20 @@ const input = createInput(renderer.domElement, {
   },
   dock: () => docking.toggle(flight),
   sell: () => {
-    if (docking.docked) cargo.sellAll()
+    if (!docking.docked) return
+    const earned = cargo.sellAll()
+    sound.play((sounds) => (earned > 0 ? sounds.sold() : sounds.refused()))
   },
+  buy: (number) => {
+    const kind = UPGRADE_KINDS[number - 1]
+    if (!docking.docked || !kind) return
+    const bought = cargo.buy(kind)
+    flight.engine = cargo.strength('engine')
+    sound.play((sounds) => (bought ? sounds.bought() : sounds.refused()))
+  },
+  toggleMute: () => sound.toggleMute(),
   changeLimit: (steps) => {
-    flight.speedLimit = THREE.MathUtils.clamp(flight.speedLimit + steps * 10, MIN_LIMIT, MAX_LIMIT)
+    flight.speedLimit = THREE.MathUtils.clamp(flight.speedLimit + steps * 10, MIN_LIMIT, flight.maxLimit)
   },
   zoom,
 })
@@ -89,6 +106,8 @@ resize()
 const solids = () => [...station.solids, ...asteroids.rocks]
 const before = new THREE.Vector3()
 let last = performance.now()
+let wasDocked = false
+let lastImpact = 0
 renderer.setAnimationLoop((now) => {
   const dt = THREE.MathUtils.clamp((now - last) / 1000, 0, 0.05)
   last = now
@@ -101,8 +120,28 @@ renderer.setAnimationLoop((now) => {
     flight.update(dt, input.read())
   }
   asteroids.update(dt)
-  if (!docking.docked) collide(dt, flight, before, solids())
+  if (!docking.docked) {
+    const impact = collide(dt, flight, before, solids())
+    if (impact > 4 && now - lastImpact > 120) {
+      lastImpact = now
+      sound.play((sounds) => sounds.impact(impact))
+    }
+  }
+  if (docking.docked !== wasDocked) {
+    wasDocked = docking.docked
+    sound.play((sounds) => (wasDocked ? sounds.docked() : sounds.undocked()))
+  }
   mining.update(dt, flight, input.isMining(), !docking.engaged, camera.position, station.solids)
+  const { x, y, z } = flight.acceleration
+  sound.play((sounds) =>
+    sounds.update({
+      power: docking.docked ? 0 : flight.power,
+      speed: flight.velocity.length(),
+      thrusters: Math.hypot(x, y, Math.min(z, 0)) / 60,
+      beam: !mining.firing ? 'off' : mining.target ? 'cutting' : 'missing',
+      damage: mining.target?.rock.damage ?? 0,
+    }),
+  )
   docking.animate(now / 1000, flight)
   ship.position.copy(flight.position)
   ship.quaternion.copy(flight.rotation)

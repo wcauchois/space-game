@@ -1,5 +1,5 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
-import { CAPACITY, type Cargo, ORE_KINDS, ORES } from './cargo.ts'
+import { type Cargo, ORE_KINDS, ORES, UPGRADE_KINDS, UPGRADES } from './cargo.ts'
 import type { Flight } from './flight.ts'
 import type { Target } from './mining.ts'
 
@@ -36,9 +36,11 @@ const markup = `
       <dt>Hold click</dt><dd>Mine</dd>
       <dt>F</dt><dd>Dock / undock</dd>
       <dt>R</dt><dd>Sell cargo when docked</dd>
+      <dt>1 to 4</dt><dd>Buy upgrades when docked</dd>
       <dt>Wheel</dt><dd>Speed limit</dd>
       <dt>Z + mouse</dt><dd>Look around</dd>
       <dt>Z + wheel</dt><dd>Camera distance</dd>
+      <dt>M</dt><dd>Sound on / off</dd>
       <dt>Esc</dt><dd>Release mouse</dd>
     </dl>
   </div>
@@ -50,15 +52,30 @@ function miningPrompt(target: Target | null, cargo: Cargo) {
   return cargo.used === 0 && target.rock.damage === 0 ? 'Hold the mouse button to mine' : ''
 }
 
-function tradeTable(cargo: Cargo) {
-  const rows = ORE_KINDS.filter((ore) => cargo.tonnes[ore] > 0).map((ore) => {
+const money = (credits: number) => credits.toLocaleString('en')
+
+function dockPanel(cargo: Cargo) {
+  const ores = ORE_KINDS.filter((ore) => cargo.tonnes[ore] > 0).map((ore) => {
     const { name, price } = ORES[ore]
     const tonnes = cargo.tonnes[ore]
-    return `<tr><td>${name}</td><td>${tonnes} t</td><td>× ${price}</td><td>${(tonnes * price).toLocaleString('en')}</td></tr>`
+    return `<tr><td>${name}</td><td>${tonnes} t</td><td>× ${price}</td><td>${money(tonnes * price)}</td></tr>`
   })
-  if (rows.length === 0) return '<h1>Trade</h1>No cargo to sell. Mine some rocks in the belt.'
-  return `<h1>Trade</h1><table>${rows.join('')}</table>
-    <div class="total">Press R to sell for ${cargo.value.toLocaleString('en')} credits</div>`
+  const trade = ores.length
+    ? `<table>${ores.join('')}</table><div class="total">Press R to sell for ${money(cargo.value)} credits</div>`
+    : 'No cargo to sell. Mine some rocks in the belt.'
+
+  const upgrades = UPGRADE_KINDS.map((kind, i) => {
+    const { name, values, show } = UPGRADES[kind]
+    const level = cargo.levels[kind]
+    const price = cargo.price(kind)
+    const change = price === null ? show(values[level]) : `${show(values[level])} → ${show(values[level + 1])}`
+    const affordable = price !== null && price <= cargo.credits
+    return `<tr class="${affordable ? 'affordable' : ''}"><td><kbd>${i + 1}</kbd> ${name}</td><td>${change}</td>
+      <td>${price === null ? 'Best' : money(price)}</td></tr>`
+  })
+  return `<h1>Trade</h1>${trade}
+    <h1>Upgrades</h1><table>${upgrades.join('')}</table>
+    <div class="total">Press 1 to ${UPGRADE_KINDS.length} to buy. You have ${money(cargo.credits)} credits</div>`
 }
 
 export function createHud(parent: HTMLElement) {
@@ -144,13 +161,13 @@ export function createHud(parent: HTMLElement) {
         rockLabel.textContent = `${ORES[aimed.ore].name} ${distance.toFixed(0)} m`
         rockBar.style.width = `${aimed.damage * 100}%`
       }
-      hold.textContent = `${cargo.used} / ${CAPACITY} t`
-      credits.textContent = cargo.credits.toLocaleString('en')
+      hold.textContent = `${cargo.used} / ${cargo.capacity} t`
+      credits.textContent = money(cargo.credits)
       trade.hidden = !docking.docked
       const state = `${docking.docked} ${cargo.credits} ${cargo.used}`
       if (state !== shownTrade) {
         shownTrade = state
-        trade.innerHTML = tradeTable(cargo)
+        trade.innerHTML = dockPanel(cargo)
       }
       mark(nose, direction.set(0, 0, 1).applyQuaternion(flight.rotation), camera)
       if (metres > 2) mark(drift, direction.copy(flight.velocity).normalize(), camera)

@@ -9,11 +9,15 @@ const AIM_HELP = 0.04 // how far off the crosshair a rock may be, in metres per 
 const MUZZLES = [new THREE.Vector3(5.7, 2.4, 10.6), new THREE.Vector3(-5.7, 2.4, 10.6)] // barrel tips
 
 const MAX_NUGGETS = 300
-const PULL_RANGE = 160
 const PULL_SPEED = 45
 const COLLECT_RANGE = 13
 
 const MAX_SPARKS = 700
+
+interface Events {
+  cracked(rock: Rock): void
+  collected(ore: Ore): void
+}
 
 interface Nugget {
   ore: Ore
@@ -121,7 +125,7 @@ function createNuggetMesh() {
 }
 
 /** The mining beam, the ore it frees, and pulling that ore into the hold. */
-export function createMining(asteroids: ReturnType<typeof createAsteroids>, cargo: Cargo) {
+export function createMining(asteroids: ReturnType<typeof createAsteroids>, cargo: Cargo, events: Events) {
   const object = new THREE.Group()
   const sparks = createSparks()
   const nuggetMesh = createNuggetMesh()
@@ -210,7 +214,7 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
     for (let i = nuggets.length - 1; i >= 0; i--) {
       const { ore, position, velocity: drift } = nuggets[i]
       const distance = position.distanceTo(flight.position)
-      if (pulling && !cargo.full && distance < PULL_RANGE) {
+      if (pulling && !cargo.full && distance < cargo.strength('pull')) {
         // Relative to the ship, so ore keeps up with it.
         velocity.subVectors(flight.position, position).setLength(PULL_SPEED).add(flight.velocity)
         drift.lerp(velocity, 1 - Math.exp(-3 * dt))
@@ -220,6 +224,7 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
       position.addScaledVector(drift, dt)
       if (pulling && distance < COLLECT_RANGE && !cargo.full) {
         cargo.add(ore)
+        events.collected(ore)
         nuggets.splice(i, 1)
       }
     }
@@ -229,6 +234,9 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
     object,
     get target() {
       return target
+    },
+    get firing() {
+      return firing
     },
     /** `active` is false while the autopilot has the ship. */
     update(dt: number, flight: Flight, wantsToFire: boolean, active: boolean, camera: THREE.Vector3, obstacles: readonly Solid[]) {
@@ -245,9 +253,10 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
           velocity.set(spread(14), spread(14), spread(14)).addScaledVector(nose, -10 - Math.random() * 14)
           sparks.emit(aim, velocity, tint.set(0xff9a40), 0.5 + Math.random() * 0.7, 0.3 + Math.random() * 0.6)
         }
-        rock.damage += dt / rock.toughness
+        rock.damage += (dt / rock.toughness) * cargo.strength('beam')
         if (rock.damage >= 1) {
           burst(rock)
+          events.cracked(rock)
           release(rock, asteroids.crack(rock))
           target = null
         }

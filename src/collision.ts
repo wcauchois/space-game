@@ -67,6 +67,8 @@ export function nearestPoint(solid: Solid, point: Vector3, result: Vector3) {
     .add(solid.position)
 }
 
+let hardest = 0 // fastest contact so far in this call to `collide`
+
 /** Push the ship out of one solid. Returns whether they touched. */
 function separate(flight: Flight, solid: Solid) {
   const { bvh, scale, loose } = solid
@@ -92,6 +94,7 @@ function separate(flight: Flight, solid: Solid) {
     }
     const closing = relative.dot(push)
     if (closing >= 0) continue
+    hardest = Math.max(hardest, -closing)
     // Slow contact just rests against the surface instead of jittering.
     const change = -closing * (closing < -5 ? 1 + BOUNCE : 1)
     flight.velocity.addScaledVector(push, change * give)
@@ -100,13 +103,17 @@ function separate(flight: Flight, solid: Solid) {
   return touched
 }
 
-/** Keep the ship out of every solid. `from` is where it was before this frame's move. */
+/**
+ * Keep the ship out of every solid. `from` is where it was before this frame's move.
+ * Returns the speed of the hardest hit in metres per second, 0 for none.
+ */
 export function collide(dt: number, flight: Flight, from: Vector3, solids: readonly Solid[]) {
   const travel = flight.position.distanceTo(from)
   const near = solids.filter(
     ({ position, reach }) => from.distanceTo(position) < reach + SHIP_REACH + travel,
   )
-  if (near.length === 0) return
+  if (near.length === 0) return 0
+  hardest = 0
   const steps = Math.max(1, Math.ceil(travel / MAX_STEP))
   step.subVectors(flight.position, from).divideScalar(steps)
   flight.position.copy(from)
@@ -117,6 +124,7 @@ export function collide(dt: number, flight: Flight, from: Vector3, solids: reado
       if (separate(flight, solid)) step.copy(flight.velocity).multiplyScalar(dt / steps)
     }
   }
+  return hardest
 }
 
 /** If something blocks the camera's view of the ship, cut away the part in the way. */

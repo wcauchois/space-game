@@ -13,7 +13,7 @@ export interface Controls {
 }
 
 export const MIN_LIMIT = 20
-export const MAX_LIMIT = 200
+const MAX_LIMIT = 200
 export const BOOST_SPEED = 450
 
 // Metres per second squared. The main engines are much stronger than the rest.
@@ -46,8 +46,14 @@ export class Flight {
   readonly acceleration = new Vector3()
   coupled = true
   speedLimit = 120
+  /** Multiplies thrust and top speeds. */
+  engine = 1
   /** Main engine output: 0 idle, 1 full, up to 1.6 when boosting. */
   power = 0
+
+  get maxLimit() {
+    return Math.round((MAX_LIMIT * this.engine) / 10) * 10
+  }
 
   private readonly spin = new Vector3()
   private readonly local = new Vector3()
@@ -94,13 +100,14 @@ export class Flight {
     local.copy(this.velocity).applyQuaternion(this.inverse)
     acceleration.copy(local)
 
-    const boost = input.brake ? BRAKE_FACTOR : input.boost ? BOOST_FACTOR : 1
+    const boost = this.engine * (input.brake ? BRAKE_FACTOR : input.boost ? BOOST_FACTOR : 1)
+    const boostSpeed = BOOST_SPEED * this.engine
     const main = MAIN * boost
     const retro = RETRO * boost
     const strafe = STRAFE * boost
 
     if (this.coupled || input.brake) {
-      const top = input.boost ? BOOST_SPEED : this.speedLimit
+      const top = input.boost ? boostSpeed : this.speedLimit
       wanted.set(-input.right * STRAFE_SPEED_FACTOR, input.up * STRAFE_SPEED_FACTOR, input.forward)
       wanted.multiplyScalar(input.brake ? 0 : top)
       local.x = approach(local.x, wanted.x, strafe * dt)
@@ -112,7 +119,7 @@ export class Flight {
       local.y += input.up * strafe * dt
       local.z += input.forward * (input.forward > 0 ? main : retro) * dt
       // The limiter stops thrust from adding speed, but never takes momentum away.
-      const top = Math.max(before, input.boost ? BOOST_SPEED : this.speedLimit)
+      const top = Math.max(before, input.boost ? boostSpeed : this.speedLimit)
       local.clampLength(0, top)
     }
 
@@ -121,7 +128,7 @@ export class Flight {
 
     // Keep the engines lit while the pilot holds the throttle, even at top speed.
     const held = input.brake ? 0 : Math.max(input.forward, 0) * (input.boost ? 1.3 : 0.55)
-    const target = MathUtils.clamp(Math.max(held, acceleration.z / MAIN), 0, 1.6)
+    const target = MathUtils.clamp(Math.max(held, acceleration.z / (MAIN * this.engine)), 0, 1.6)
     this.power = MathUtils.damp(this.power, target, target > this.power ? 7 : 3, dt)
   }
 }
