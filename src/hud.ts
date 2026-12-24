@@ -3,14 +3,24 @@ import { type Cargo, ORE_KINDS, ORES, UPGRADE_KINDS, UPGRADES } from './cargo.ts
 import type { Combat } from './combat.ts'
 import { type Defence, HULL, SHIELD } from './defence.ts'
 import type { Flight } from './flight.ts'
+import type { Miner } from './miners.ts'
 import type { Target } from './mining.ts'
 import { LOCK_CONE, RACK } from './missiles.ts'
 
 const STICK_RADIUS = 90 // pixels on screen at full deflection
 
+const MINER_RANGE = 1000 // metres within which the friendly miners are marked
+const MINER_DOING = {
+  prospecting: 'Looking for ore',
+  mining: 'Mining',
+  hauling: 'Hauling ore',
+  unloading: 'Unloading',
+}
+
 const markup = `
   <div class="target"><i></i><span></span></div>
   <div class="rock"><span></span><div class="bar"><i></i></div></div>
+  <div class="miners"></div>
   <div class="raiders"></div>
   <div class="lock"></div>
   <div class="nose"></div>
@@ -126,6 +136,7 @@ export function createHud(parent: HTMLElement) {
   const hullBar = find('.hull i')
   const missileRack = find('.missiles span')
   const raiderMarks: HTMLElement[] = []
+  const minerMarks: HTMLElement[] = []
   const point = new Vector3()
 
   function place(element: HTMLElement, at: Vector3) {
@@ -152,6 +163,25 @@ export function createHud(parent: HTMLElement) {
     if (outside && scale > 0) point.divideScalar(scale)
     place(element, point)
     element.classList.toggle('outside', outside)
+  }
+
+  // Only on screen: they are company, not something to look out for.
+  function showMiners(flight: Flight, camera: PerspectiveCamera, miners: readonly Miner[]) {
+    miners.forEach(({ name, state, position }, i) => {
+      if (!minerMarks[i]) {
+        minerMarks[i] = document.createElement('div')
+        minerMarks[i].className = 'miner'
+        minerMarks[i].innerHTML = `<span><b>${name}</b><br><i></i></span>`
+        find('.miners').append(minerMarks[i])
+      }
+      const mark = minerMarks[i]
+      const metres = position.distanceTo(flight.position)
+      point.copy(position).project(camera)
+      mark.hidden = metres > MINER_RANGE || point.z > 1
+      if (mark.hidden) return
+      place(mark, point)
+      mark.querySelector('i')!.textContent = MINER_DOING[state]
+    })
   }
 
   function showCombat(flight: Flight, camera: PerspectiveCamera, combat: Combat, defence: Defence) {
@@ -199,6 +229,7 @@ export function createHud(parent: HTMLElement) {
       cargo: Cargo,
       combat: Combat,
       defence: Defence,
+      miners: readonly Miner[],
       stick: { x: number; y: number },
       flying: boolean,
     ) {
@@ -214,6 +245,7 @@ export function createHud(parent: HTMLElement) {
       pointOut(target, docking.port, camera)
       const away = flight.position.distanceTo(docking.port)
       targetLabel.textContent = away < 1000 ? `Dock ${away.toFixed(0)} m` : `Dock ${(away / 1000).toFixed(1)} km`
+      showMiners(flight, camera, miners)
       showCombat(flight, camera, combat, defence)
 
       const { target: locked, progress, rack } = combat.missiles

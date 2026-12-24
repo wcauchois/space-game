@@ -22,7 +22,7 @@ const HIDDEN_IN_CLOUD = 1000 // metres from the middle of the tunnel
 const OUTRUN = 2400
 
 const BOLT_LIFE = 1.4 // seconds
-const BOLT_DAMAGE = 6
+const BOLT_DAMAGE = 4.5
 
 export interface Bolt {
   position: Vector3

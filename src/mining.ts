@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { createAsteroids, Rock } from './asteroids.ts'
 import { type Cargo, type Ore, ORES } from './cargo.ts'
 import { nearestPoint, raycast, type Solid } from './collision.ts'
+import type { Craft } from './craft.ts'
 import type { Flight } from './flight.ts'
 import { createSparks, glow } from './sparks.ts'
 
@@ -20,7 +21,14 @@ interface Events {
   collected(ore: Ore): void
 }
 
+/** A ship other than the player's that is collecting ore. */
+interface Collector {
+  craft: Craft
+  collect(): void
+}
+
 interface Nugget {
+  owner?: Collector // nobody else can take it
   ore: Ore
   position: THREE.Vector3
   velocity: THREE.Vector3
@@ -124,11 +132,12 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
     }
   }
 
-  function release(ore: Ore, count: number, from: THREE.Vector3, drift: THREE.Vector3, size: number) {
+  function release(ore: Ore, count: number, from: THREE.Vector3, drift: THREE.Vector3, size: number, owner?: Collector) {
     for (let i = 0; i < count; i++) {
       if (nuggets.length >= MAX_NUGGETS) nuggets.shift()
       nuggets.push({
         ore,
+        owner,
         position: new THREE.Vector3(spread(0.6), spread(0.6), spread(0.6)).multiplyScalar(size).add(from),
         velocity: new THREE.Vector3(spread(9), spread(9), spread(9)).add(drift),
         spin: new THREE.Vector3(spread(2), spread(2), spread(2)),
@@ -136,9 +145,25 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
     }
   }
 
+  function crack(rock: Rock, owner?: Collector) {
+    burst(rock)
+    release(rock.ore, asteroids.crack(rock), rock.position, rock.loose.velocity, rock.scale, owner)
+  }
+
   function moveNuggets(dt: number, flight: Flight, pulling: boolean) {
     for (let i = nuggets.length - 1; i >= 0; i--) {
-      const { ore, position, velocity: drift } = nuggets[i]
+      const { ore, position, velocity: drift, owner } = nuggets[i]
+      if (owner) {
+        const { craft } = owner
+        velocity.subVectors(craft.position, position).setLength(PULL_SPEED).add(craft.velocity)
+        drift.lerp(velocity, 1 - Math.exp(-2 * dt))
+        position.addScaledVector(drift, dt)
+        if (position.distanceTo(craft.position) < COLLECT_RANGE) {
+          owner.collect()
+          nuggets.splice(i, 1)
+        }
+        continue
+      }
       const distance = position.distanceTo(flight.position)
       if (pulling && !cargo.full && distance < cargo.strength('pull')) {
         // Relative to the ship, so ore keeps up with it.
@@ -159,6 +184,9 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
   return {
     object,
     release,
+    crack,
+    /** One spark, where a beam meets rock. */
+    spark: (at: THREE.Vector3, drift: THREE.Vector3) => sparks.emit(at, drift, tint.set(0xff9a40), 0.8, 0.5),
     get target() {
       return target
     },
@@ -182,9 +210,8 @@ export function createMining(asteroids: ReturnType<typeof createAsteroids>, carg
         }
         rock.damage += (dt / rock.toughness) * cargo.strength('beam')
         if (rock.damage >= 1) {
-          burst(rock)
+          crack(rock)
           events.cracked(rock)
-          release(rock.ore, asteroids.crack(rock), rock.position, rock.loose.velocity, rock.scale)
           target = null
         }
       }

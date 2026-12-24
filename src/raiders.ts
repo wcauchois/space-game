@@ -1,5 +1,6 @@
-import { MathUtils, Matrix4, Quaternion, Vector3 } from 'three'
+import { MathUtils, Vector3 } from 'three'
 import { blocked, type Solid } from './collision.ts'
+import { avoid, type Craft, createCraft, keepOut, steer } from './craft.ts'
 import type { Flight } from './flight.ts'
 
 // Metres per second (squared), radians per second.
@@ -25,12 +26,7 @@ const MUZZLE = new Vector3(0.15, -1.9, 10)
 
 type State = 'arrive' | 'attack' | 'break' | 'circle' | 'dodge' | 'flee'
 
-export interface Raider {
-  position: Vector3
-  velocity: Vector3
-  rotation: Quaternion
-  forward: Vector3
-  up: Vector3
+export interface Raider extends Craft {
   state: State
   timer: number // seconds left in this state
   course: Vector3 // direction to fly in states that do not follow the target
@@ -58,23 +54,14 @@ const toTarget = new Vector3()
 const aim = new Vector3()
 const wanted = new Vector3()
 const side = new Vector3()
-const lean = new Vector3()
 const point = new Vector3()
 const shot = new Vector3()
 const muzzle = new Vector3()
-const oldForward = new Vector3()
-const matrix = new Matrix4()
-const turn = new Quaternion()
-const still = new Quaternion()
 
 export function createRaider(position: Vector3, target: Vector3): Raider {
   const forward = new Vector3().subVectors(target, position).normalize()
   return {
-    position: position.clone(),
-    velocity: forward.clone().multiplyScalar(CRUISE),
-    rotation: new Quaternion(),
-    forward,
-    up: new Vector3(0, 1, 0),
+    ...createCraft(position, forward, CRUISE),
     state: 'arrive',
     timer: 12,
     course: new Vector3(),
@@ -149,21 +136,6 @@ function decide(raider: Raider, situation: Situation, distance: number) {
   }
 }
 
-/** Bend `wanted` away from whatever is in the way. */
-function avoid(raider: Raider, solids: readonly Solid[], room: number, speed: number) {
-  for (const { position, reach } of solids) {
-    point.subVectors(position, raider.position)
-    const clearance = reach * room + 16
-    const ahead = point.dot(raider.forward)
-    if (ahead < 0 || ahead > speed * 1.4 + clearance) continue
-    side.copy(raider.forward).multiplyScalar(ahead).sub(point)
-    const miss = side.length()
-    if (miss >= clearance || miss === 0) continue
-    const urgency = 1 - Math.max(ahead - clearance, 0) / (speed * 1.4)
-    wanted.addScaledVector(side, ((clearance - miss) / clearance / miss) * 3 * urgency)
-  }
-}
-
 function shootAt(raider: Raider, dt: number, situation: Situation, distance: number) {
   raider.reload -= dt
   raider.lookAgain -= dt
@@ -186,7 +158,7 @@ function shootAt(raider: Raider, dt: number, situation: Situation, distance: num
   shot.multiplyScalar(BOLT_SPEED).add(raider.velocity)
   situation.shoot(muzzle, shot)
   raider.shots--
-  raider.reload = raider.shots > 0 ? BURST_INTERVAL : between(0.7, 1.5)
+  raider.reload = raider.shots > 0 ? BURST_INTERVAL : between(0.9, 1.8)
 }
 
 export function updateRaider(raider: Raider, dt: number, situation: Situation) {
@@ -214,9 +186,8 @@ export function updateRaider(raider: Raider, dt: number, situation: Situation) {
   speed = MathUtils.clamp(speed, SLOWEST, CHASE)
 
   wanted.normalize()
-  const current = raider.velocity.length()
-  avoid(raider, rocks, 1, current)
-  avoid(raider, station, 0.7, current)
+  avoid(raider, wanted, rocks)
+  avoid(raider, wanted, station, 0.7)
   for (const other of raiders) {
     if (other === raider) continue
     const gap = point.subVectors(raider.position, other.position).length()
@@ -224,42 +195,14 @@ export function updateRaider(raider: Raider, dt: number, situation: Situation) {
   }
   wanted.normalize()
 
-  // Turn the nose, and bank into the turn.
-  oldForward.copy(raider.forward)
-  const rate = raider.state === 'dodge' ? DODGE_TURN_RATE : TURN_RATE
-  const angle = raider.forward.angleTo(wanted)
-  if (angle > 1e-4) {
-    turn.setFromUnitVectors(raider.forward, wanted)
-    still.identity().rotateTowards(turn, Math.min(rate, angle * 4) * dt)
-    raider.forward.applyQuaternion(still).normalize()
-  }
-  lean.subVectors(raider.forward, oldForward).divideScalar(Math.max(dt, 1e-3)).multiplyScalar(1.5)
-  lean.y += 0.5
-  raider.up.lerp(lean, 1 - Math.exp(-3 * dt))
-  side.crossVectors(raider.up, raider.forward)
-  if (side.lengthSq() < 1e-4) side.set(1, 0, 0).cross(raider.forward)
-  side.normalize()
-  raider.up.crossVectors(raider.forward, side)
-  raider.rotation.setFromRotationMatrix(matrix.makeBasis(side, raider.up, raider.forward))
-
-  // Slide a little through turns.
-  const reached = current + MathUtils.clamp(speed - current, -ACCELERATION * dt, ACCELERATION * dt)
-  raider.velocity.lerp(point.copy(raider.forward).multiplyScalar(reached), 1 - Math.exp(-3 * dt))
-  raider.velocity.setLength(Math.max(raider.velocity.length(), Math.min(reached, SLOWEST)))
-  raider.position.addScaledVector(raider.velocity, dt)
-
-  // Steering avoids nearly everything. This catches the rest.
-  const keepOut = (centre: Vector3, radius: number) => {
-    point.subVectors(raider.position, centre)
-    const depth = radius - point.length()
-    if (depth <= 0) return
-    point.normalize()
-    raider.position.addScaledVector(point, depth)
-    const inward = raider.velocity.dot(point)
-    if (inward < 0) raider.velocity.addScaledVector(point, -inward)
-  }
-  for (const rock of rocks) keepOut(rock.position, rock.scale + 7)
-  keepOut(flight.position, 24)
+  steer(raider, dt, wanted, {
+    speed,
+    turnRate: raider.state === 'dodge' ? DODGE_TURN_RATE : TURN_RATE,
+    acceleration: ACCELERATION,
+    slowest: SLOWEST,
+  })
+  for (const rock of rocks) keepOut(raider, rock.position, rock.scale + 7)
+  keepOut(raider, flight.position, 24)
 
   if (raider.state === 'attack' || raider.shots > 0) shootAt(raider, dt, situation, distance)
 }

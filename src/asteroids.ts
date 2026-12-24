@@ -229,25 +229,30 @@ function createRock(
   }
 }
 
+const along = new THREE.Vector3().subVectors(BELT_END, STATION_POSITION)
+const length = along.length()
+along.divideScalar(length)
+
+/** Try to add a rock somewhere in the belt. Returns whether there was room. */
+function place(random: () => number, shapes: ReturnType<typeof createShapes>, rocks: Rock[], shape: number, scale: number, fits?: (position: THREE.Vector3) => boolean) {
+  const reach = shapes[shape].reach * scale
+  const position = randomDirection(random)
+  position.addScaledVector(along, -position.dot(along)).normalize()
+  position.multiplyScalar((BELT_RADIUS - reach) * random() ** 0.6)
+  position.addScaledVector(along, THREE.MathUtils.lerp(STATION_GAP + reach, length, random()))
+  position.add(STATION_POSITION)
+  if (fits && !fits(position)) return false
+  if (rocks.some((rock) => rock.position.distanceTo(position) < rock.reach + reach + 6)) return false
+  rocks.push(createRock(random, shapes[shape], { shape, scale, position, ore: pickOre(random) }))
+  return true
+}
+
 function scatter(random: () => number, shapes: ReturnType<typeof createShapes>) {
   const rocks: Rock[] = []
-  const along = new THREE.Vector3().subVectors(BELT_END, STATION_POSITION)
-  const length = along.length()
-  along.divideScalar(length)
   for (const [count, smallest, largest] of SIZES) {
     for (let placed = 0, tries = 0; placed < count && tries < count * 40; tries++) {
       const scale = smallest + (largest - smallest) * random() ** 2
-      const shape = Math.floor(random() * SHAPES)
-      const reach = shapes[shape].reach * scale
-      const position = randomDirection(random)
-      position.addScaledVector(along, -position.dot(along)).normalize()
-      position.multiplyScalar((BELT_RADIUS - reach) * random() ** 0.6)
-      position.addScaledVector(along, THREE.MathUtils.lerp(STATION_GAP + reach, length, random()))
-      position.add(STATION_POSITION)
-      const crowded = rocks.some((rock) => rock.position.distanceTo(position) < rock.reach + reach + 6)
-      if (crowded) continue
-      placed++
-      rocks.push(createRock(random, shapes[shape], { shape, scale, position, ore: pickOre(random) }))
+      if (place(random, shapes, rocks, Math.floor(random() * SHAPES), scale)) placed++
     }
   }
   return rocks
@@ -309,6 +314,15 @@ export function createAsteroids(noise: THREE.Texture, environment: THREE.Texture
       }
       nearestFirst = [...rocks]
       return splits ? 3 : Math.round(1 + scale * 0.7)
+    },
+    /** Add a rock somewhere in the belt, too far from a point to be seen arriving. */
+    regrow(scale: number, from: THREE.Vector3, distance: number) {
+      const used = shapes.map((_, shape) => rocks.filter((other) => other.shape === shape).length)
+      const shape = used.indexOf(Math.min(...used))
+      if (used[shape] >= CAPACITY) return
+      const hidden = (position: THREE.Vector3) => position.distanceTo(from) > distance
+      for (let tries = 0; tries < 60; tries++) if (place(random, shapes, rocks, shape, scale, hidden)) break
+      nearestFirst = [...rocks]
     },
     /** Make the rock glow around a point. */
     heat(at: THREE.Vector3, camera: THREE.Camera, amount: number) {

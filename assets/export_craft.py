@@ -1,27 +1,34 @@
-"""Bake the scout to one texture and export assets/scout.glb.
+"""Bake a ship flown by the computer to one texture and export a light .glb for the game.
 
-    blender --background assets/scout.blend --python-exit-code 1 --python assets/export_scout.py
+    blender --background assets/scout.blend --python-exit-code 1 --python assets/export_craft.py -- scout
+    blender --background assets/b94.blend --python-exit-code 1 --python assets/export_craft.py -- b94
 
-The .blend is never modified. Several scouts fly at once, so the model is cut down a lot.
-Output: meshes "Scout" (near) and "Scout far", sharing one material. In metres, origin at
-the ship's centre, nose towards glTF +Z, +Y up.
+The .blend is never modified. Several of these fly at once, so the model is cut down a lot.
+Output: meshes "Near" and "Far", sharing one material. In metres, origin at the ship's
+centre, nose towards glTF +Z, +Y up.
 """
 import math
 import os
+import sys
 
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scout.glb")
+SHIPS = {
+    # output file, metres per Blender unit, triangles near and far, whether to centre it
+    "scout": ("scout.glb", 1.0, 45_000, 5_000, False),
+    "b94": ("b94_light.glb", 2.0, 50_000, 5_000, True),
+}
+FILE, SCALE, NEAR_TRIANGLES, FAR_TRIANGLES, CENTRE = SHIPS[sys.argv[sys.argv.index("--") + 1]]
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), FILE)
 SIZE = 2048
-NEAR_TRIANGLES, FAR_TRIANGLES = 45_000, 5_000
 SMALLEST_PART = 0.4  # metres; anything smaller can't be made out in flight
 
 scene = bpy.context.scene
 view = bpy.context.view_layer
-root = bpy.data.objects["Scout ship"]
-parts = [o for o in root.children_recursive if o.type == "MESH" and not o.hide_render]
+root = bpy.data.objects.get("Scout ship")  # the scout's scene also has a backdrop
+parts = [o for o in (root.children_recursive if root else scene.objects) if o.type == "MESH" and not o.hide_render]
 
 
 def activate(*objs):
@@ -47,7 +54,7 @@ def decimate(obj, count):
 kept = []
 for o in parts:
     size = Vector(map(max, zip(*o.bound_box))) - Vector(map(min, zip(*o.bound_box)))
-    if size.length < SMALLEST_PART:
+    if size.length * SCALE < SMALLEST_PART:
         continue
     o.data = o.data.copy()
     o.modifiers.clear()
@@ -57,7 +64,7 @@ bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
 bpy.ops.object.join()
 ship = view.objects.active
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-ship.name = ship.data.name = "Scout"
+ship.name = ship.data.name = "Near"
 full = triangles(ship)
 decimate(ship, NEAR_TRIANGLES)
 
@@ -151,15 +158,15 @@ def finished(name, pixels, colourspace):
 base[:, :3] *= (0.25 + 0.75 * occlusion)[:, None]
 rough_metal[:, 0] = 1
 
-material = bpy.data.materials.new("Scout")
+material = bpy.data.materials.new("Craft")
 material.use_nodes = True
 nodes, links = material.node_tree.nodes, material.node_tree.links
 bsdf = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
 image = nodes.new("ShaderNodeTexImage")
-image.image = finished("Scout colour", base, "sRGB")
+image.image = finished("Colour", base, "sRGB")
 links.new(image.outputs["Color"], bsdf.inputs["Base Color"])
 image = nodes.new("ShaderNodeTexImage")
-image.image = finished("Scout surface", rough_metal, "Non-Color")
+image.image = finished("Surface", rough_metal, "Non-Color")
 split = nodes.new("ShaderNodeSeparateColor")
 links.new(image.outputs["Color"], split.inputs[0])
 links.new(split.outputs[1], bsdf.inputs["Roughness"])
@@ -174,10 +181,14 @@ for name in [a.name for a in ship.data.color_attributes]:
     ship.data.color_attributes.remove(ship.data.color_attributes[name])
 
 # --- nose from Blender +X to -Y, which glTF calls +Z
-ship.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z"))
+centre = Vector()
+if CENTRE:
+    corners = np.array([v.co for v in ship.data.vertices])
+    centre = Vector((corners.min(axis=0) + corners.max(axis=0)) / 2)
+ship.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z") @ Matrix.Scale(SCALE, 4) @ Matrix.Translation(-centre))
 far = ship.copy()
 far.data = ship.data.copy()
-far.name = far.data.name = "Scout far"
+far.name = far.data.name = "Far"
 scene.collection.objects.link(far)
 decimate(far, FAR_TRIANGLES)
 
@@ -196,5 +207,5 @@ bpy.ops.export_scene.gltf(
     export_lights=False,
 )
 print("EXPORTED", OUT, f"{os.path.getsize(OUT) / 1e6:.1f} MB", len(kept), "of", len(parts), "parts;",
-      full, "->", triangles(ship), "and", triangles(far), "triangles; size",
+      full, "->", triangles(ship), "and", triangles(far), "triangles; centre", tuple(round(v, 2) for v in centre), "size",
       tuple(round(v, 1) for v in ship.dimensions))

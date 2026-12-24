@@ -18,6 +18,7 @@ import { createExhaust } from './exhaust.ts'
 import { Flight, MIN_LIMIT } from './flight.ts'
 import { createHud } from './hud.ts'
 import { createInput } from './input.ts'
+import { createMiners } from './miners.ts'
 import { createMining } from './mining.ts'
 import { createSound } from './sound.ts'
 import { createStation, STATION_POSITION } from './station.ts'
@@ -68,6 +69,10 @@ const mining = createMining(asteroids, cargo, {
   collected: (ore) => sound.play((sounds) => sounds.collect(ore)),
 })
 scene.add(mining.object)
+const miners = createMiners(asteroids, mining, ({ scale, position }) =>
+  sound.play((sounds) => sounds.crack(scale, position.distanceTo(flight.position))),
+)
+scene.add(miners.object)
 const defence = createDefence()
 const combat = createCombat(cargo, defence, clearing, docking.port, {
   raid: () => sound.play((sounds) => sounds.alarm()),
@@ -199,6 +204,7 @@ renderer.setAnimationLoop((now) => {
   combat.update(dt, flight, before, camera.position, docking.engaged || !alive, asteroids.rocks, station.solids)
   if (alive && defence.destroyed) loseShip()
   mining.update(dt, flight, input.isMining(), !docking.engaged && !defence.destroyed, camera.position, station.solids)
+  miners.update(dt, flight, station.solids)
   const { x, y, z } = flight.acceleration
   sound.play((sounds) =>
     sounds.update({
@@ -226,8 +232,9 @@ renderer.setAnimationLoop((now) => {
   asteroids.show(camera)
   mining.show(dt, camera, ship, renderer.domElement.height)
   combatView.show(dt, now / 1000, camera, renderer.domElement.height)
+  miners.show(now / 1000, camera)
   dust.update(camera, flight.velocity)
-  hud.update(flight, camera, docking, mining, cargo, combat, defence, input.stick, input.isFlying())
+  hud.update(flight, camera, docking, mining, cargo, combat, defence, miners.miners, input.stick, input.isFlying())
   clouds.render(camera, ship, flight.power)
   renderer.render(scene, camera)
 })
@@ -240,6 +247,11 @@ station.load(scene.environment).catch((error) => {
 combatView.load(scene.environment).catch((error) => {
   console.error(error)
   app.append('Could not load the raiders. If you use Git LFS, run "git lfs pull".')
+})
+
+miners.load(scene.environment).catch((error) => {
+  console.error(error)
+  app.append('Could not load the miners. If you use Git LFS, run "git lfs pull".')
 })
 
 try {

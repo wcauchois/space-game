@@ -1,13 +1,11 @@
 import * as THREE from 'three'
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import scoutUrl from '../assets/scout.glb?url'
 import { type Combat, MAX_RAIDERS } from './combat.ts'
+import { createCraftViews, createGlow } from './craft-view.ts'
 import type { Flight } from './flight.ts'
 import { RACK } from './missiles.ts'
 import { createSparks, glow } from './sparks.ts'
 
-const NEAR = 260 // metres within which raiders are drawn in detail
 const MAX_BOLTS = 120
 const TRAIL_STEP = 5 // metres between puffs behind a missile
 
@@ -22,65 +20,26 @@ const NOZZLES = [
 
 const spread = (size: number) => (Math.random() - 0.5) * 2 * size
 
-function glowTexture() {
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 64
-  const context = canvas.getContext('2d')!
-  const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32)
-  gradient.addColorStop(0, '#fff')
-  gradient.addColorStop(0.2, '#fff9')
-  gradient.addColorStop(1, '#fff0')
-  context.fillStyle = gradient
-  context.fillRect(0, 0, 64, 64)
-  return new THREE.CanvasTexture(canvas)
-}
-
 /** Everything seen in a fight: raiders, their shots, missiles and explosions. */
 export function createCombatView(combat: Combat) {
   const object = new THREE.Group()
   const sparks = createSparks(2200)
   object.add(sparks.object)
-  const map = glowTexture()
   const velocity = new THREE.Vector3()
   const place = new THREE.Vector3()
   const tint = new THREE.Color()
 
-  function sprite(colour: number) {
-    const result = new THREE.Sprite(new THREE.SpriteMaterial({ ...glow, map, color: colour }))
-    result.visible = false
-    return result
-  }
-
-  // Unit flame from z = 0 (nozzle) to z = -1 (tip).
-  const cone = new THREE.CylinderGeometry(0, 1, 1, 12, 1, true).translate(0, 0.5, 0).rotateX(-Math.PI / 2)
-  const flame = new THREE.MeshBasicMaterial({ ...glow, color: 0xff5a18, opacity: 0.75, side: THREE.DoubleSide })
-  const ships = Array.from({ length: MAX_RAIDERS }, () => {
-    const ship = new THREE.Group()
-    ship.visible = false
-    const flames = new THREE.Group()
-    for (const [x, y, z, radius] of NOZZLES) {
-      const mesh = new THREE.Mesh(cone, flame)
-      mesh.position.set(x, y, z)
-      mesh.scale.set(radius, radius, radius * 9)
-      flames.add(mesh)
-    }
-    const light = sprite(0xff6a28)
-    light.position.z = -11.5
-    ship.add(flames, light)
-    light.visible = true
-    object.add(ship)
-    return { ship, flames, light, near: null as THREE.Object3D | null, far: null as THREE.Object3D | null }
-  })
+  const ships = createCraftViews(MAX_RAIDERS, { nozzles: NOZZLES, flame: 0xff5a18, glow: 0xff6a28 })
+  object.add(ships.object)
 
   const body = new THREE.CylinderGeometry(0.15, 0.4, 3.4, 10).rotateX(Math.PI / 2)
   const casing = new THREE.MeshStandardMaterial({ color: 0xd8d4c8, roughness: 0.5, metalness: 0.3 })
   const missiles = Array.from({ length: RACK }, () => {
     const mesh = new THREE.Mesh(body, casing)
     mesh.visible = false
-    const light = sprite(0x9fdcff)
+    const light = createGlow(0x9fdcff)
     light.position.z = -2
     light.scale.setScalar(7)
-    light.visible = true
     mesh.add(light)
     object.add(mesh)
     return mesh
@@ -103,22 +62,7 @@ export function createCombatView(combat: Combat) {
 
   return {
     object,
-    async load(environment: THREE.Texture) {
-      const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(scoutUrl)
-      scene.traverse((node) => {
-        if (!(node instanceof THREE.Mesh)) return
-        // As much fill light as the station gets, so they stand out from the clouds.
-        node.material.envMap = environment
-        node.material.envMapIntensity = 1.4
-      })
-      const near = scene.getObjectByName('Scout')!
-      const far = scene.getObjectByName('Scout_far')!
-      for (const view of ships) {
-        view.near = near.clone()
-        view.far = far.clone()
-        view.ship.add(view.near, view.far)
-      }
-    },
+    load: (environment: THREE.Texture) => ships.load(scoutUrl, environment),
     explode(at: THREE.Vector3, drift: THREE.Vector3, size: 'missile' | 'ship') {
       const big = size === 'ship'
       const still = velocity.copy(drift).multiplyScalar(0.3)
@@ -144,23 +88,7 @@ export function createCombatView(combat: Combat) {
     },
     /** Place everything for this frame's view. Call after the camera has moved. */
     show(dt: number, seconds: number, camera: THREE.PerspectiveCamera, pixelHeight: number) {
-      ships.forEach(({ ship, flames, light, near, far }, i) => {
-        const raider = combat.raiders[i]
-        ship.visible = raider !== undefined
-        if (!raider) return
-        ship.position.copy(raider.position)
-        ship.quaternion.copy(raider.rotation)
-        const distance = camera.position.distanceTo(raider.position)
-        if (near && far) {
-          near.visible = distance < NEAR
-          far.visible = !near.visible
-        }
-        const power = 0.5 + raider.velocity.length() / 300
-        const flicker = 0.9 + 0.1 * Math.sin(seconds * 53 + i * 2)
-        for (const mesh of flames.children) mesh.scale.z = mesh.scale.x * 9 * power * flicker
-        // Big enough to pick out from far away.
-        light.scale.setScalar((5 + distance * 0.018) * power * flicker)
-      })
+      ships.show(combat.raiders, (raider) => 0.5 + raider.velocity.length() / 300, seconds, camera)
 
       missiles.forEach((mesh, i) => {
         const missile = combat.missiles.missiles[i]
